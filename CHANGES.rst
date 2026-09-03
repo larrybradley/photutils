@@ -292,6 +292,12 @@ New Features
     apertures, including the Kron radius, are those of the catalog.
     [#2615]
 
+  - Added a ``get_spurious_labels`` function implementing the
+    SourceExtractor CLEAN test. It identifies the segments that are
+    likely spurious detections in the wings of a brighter neighbor
+    and reports the source that absorbs each one, without modifying
+    the segmentation image. [#XXXX]
+
 - ``photutils.simulation``
 
   - Added a new ``photutils.simulation`` subpackage for making simulated
