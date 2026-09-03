@@ -175,6 +175,12 @@ New Features
     pixel and sky error covariance matrices of the centroid positions
     and their off-diagonal covariance terms. [#2594]
 
+  - Added a ``get_spurious_labels`` function implementing the
+    SourceExtractor CLEAN test. It identifies the segments that are
+    likely spurious detections in the wings of a brighter neighbor
+    and reports the source that absorbs each one, without modifying
+    the segmentation image. [#XXXX]
+
 Bug Fixes
 ^^^^^^^^^
 
