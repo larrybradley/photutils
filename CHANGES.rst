@@ -129,6 +129,12 @@ New Features
     ``area``, which is the area in the ``detection_catalog`` when one
     is input. [#2591]
 
+  - Added a ``get_spurious_labels`` function implementing the
+    SourceExtractor CLEAN test. It identifies the segments that are
+    likely spurious detections in the wings of a brighter neighbor
+    and reports the source that absorbs each one, without modifying
+    the segmentation image. [#XXXX]
+
 Bug Fixes
 ^^^^^^^^^
 
