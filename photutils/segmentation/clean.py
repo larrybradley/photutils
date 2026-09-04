@@ -135,8 +135,13 @@ def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
         it follows whatever profile the source has. An annulus with
         fewer than 10 usable pixels (finite, and not part of another
         source) gives a wing of zero, so nothing is absorbed on
-        missing data. The measured model is slower because each pair
-        samples the image.
+        missing data. The measured wing includes all light in the
+        annulus that is not part of a segment, so in crowded regions
+        the below-threshold wings of other sources and any residual
+        background raise it and are attributed to the brighter
+        source. The measured model is recommended for fields with
+        resolved galaxies and is slower because each pair samples the
+        image.
 
     Returns
     -------
@@ -234,7 +239,6 @@ def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
     n_pixels = validate_int(n_pixels, 'n_pixels')
 
     validate_number(clean_param, 'clean_param')
-
     validate_choice(wing_model, 'wing_model', ('moffat', 'measured'))
 
     props = _measure_segments(data, convolved_data, segmentation_image,
