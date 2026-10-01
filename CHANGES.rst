@@ -7,6 +7,13 @@ General
 New Features
 ^^^^^^^^^^^^
 
+- ``photutils.psf``
+
+  - Added a ``fitter_kwargs`` keyword to ``PSFPhotometry`` and
+    ``IterativePSFPhotometry`` to pass additional keyword arguments,
+    such as the convergence tolerance, to the fitter on each call.
+    [#XXXX]
+
 Bug Fixes
 ^^^^^^^^^
 
