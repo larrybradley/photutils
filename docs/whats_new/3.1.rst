@@ -1327,7 +1327,7 @@ images and the simulated HST star image remain available in the
 `photutils-datasets <https://github.com/astropy/photutils-datasets>`_
 repository and can be loaded directly with
 :func:`astropy.io.fits.getdata`, as shown in the :ref:`PSF matching
-<psf_matching>` and :ref:`ePSF building <build-epsf>` user guides.
+<psf_matching>` user guide.
 
 ``make_psf_model`` Deprecated
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
