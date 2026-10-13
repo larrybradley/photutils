@@ -115,6 +115,17 @@ New Features
     ``Quantity``, which is converted to the units of the input data,
     as is a ``Quantity`` ``fill_value``. [#2620]
 
+- ``photutils.detection``
+
+  - Added a new ``MatchedFilterStarFinder`` class that detects stars
+    as the peaks of a signal-to-noise ratio image, which is made by
+    fitting the flux of a point source at every pixel using an input
+    PSF kernel and inverse-variance weights. Its threshold is the
+    significance of the fitted flux, it accepts an error array, and it
+    excludes masked pixels and pixels beyond the image borders from the
+    fit. It can detect fainter stars than the other star finders at the
+    same rate of false detections. [#2512]
+
 - ``photutils.isophote``
 
   - Improved the performance of the isophote fits. The
