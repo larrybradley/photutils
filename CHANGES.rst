@@ -292,6 +292,14 @@ New Features
     apertures, including the Kron radius, are those of the catalog.
     [#2615]
 
+  - Added a new ``matched_filter`` function that filters an image
+    with a kernel using inverse-variance weights and returns the
+    filtered image and its uncertainty. Their ratio is a signal-to-noise
+    ratio image that can be input to ``detect_sources`` with a
+    threshold that is a significance. Pixels with a larger uncertainty
+    have a smaller weight, and masked pixels and pixels beyond the
+    image borders are excluded. [#2513]
+
 - ``photutils.simulation``
 
   - Added a new ``photutils.simulation`` subpackage for making simulated
