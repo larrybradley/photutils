@@ -175,6 +175,14 @@ New Features
     pixel and sky error covariance matrices of the centroid positions
     and their off-diagonal covariance terms. [#2594]
 
+  - Added a new ``matched_filter`` function that filters an image
+    with a kernel using inverse-variance weights and returns the
+    filtered image and its uncertainty. Their ratio is a signal-to-noise
+    ratio image that can be input to ``detect_sources`` with a
+    threshold that is a significance. Pixels with a larger uncertainty
+    have a smaller weight, and masked pixels and pixels beyond the
+    image borders are excluded. [#2513]
+
 Bug Fixes
 ^^^^^^^^^
 
