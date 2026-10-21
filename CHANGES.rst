@@ -16,7 +16,8 @@ New Features
     significance of the fitted flux, it accepts an error array, and it
     excludes masked pixels and pixels beyond the image borders from the
     fit. It can detect fainter stars than the other star finders at the
-    same rate of false detections. [#XXXX]
+    same rate of false detections. The ``error_scale`` keyword corrects
+    the uncertainty for correlated noise. [#XXXX]
 
 Bug Fixes
 ^^^^^^^^^
