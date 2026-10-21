@@ -15,7 +15,8 @@ New Features
     ratio image that can be input to ``detect_sources`` with a
     threshold that is a significance. Pixels with a larger uncertainty
     have a smaller weight, and masked pixels and pixels beyond the
-    image borders are excluded. [#XXXX]
+    image borders are excluded. The ``error_scale`` keyword corrects
+    the uncertainty for correlated noise. [#XXXX]
 
 Bug Fixes
 ^^^^^^^^^
