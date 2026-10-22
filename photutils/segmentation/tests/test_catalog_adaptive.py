@@ -13,7 +13,6 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 from photutils.aperture import EllipticalAperture
 from photutils.aperture._segmentation import SEG_METHOD_CODES
-from photutils.datasets import make_100gaussians_image, make_gwcs, make_wcs
 from photutils.datasets.examples import _DATASETS_DATA_DIR
 from photutils.segmentation import SourceCatalog, detect_sources
 from photutils.segmentation._batch_catalog import (
@@ -27,6 +26,7 @@ from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog,
                                                        make_gaussian_image)
 from photutils.segmentation.utils import make_2dgaussian_kernel
+from photutils.simulation import make_100gaussians_image, make_gwcs, make_wcs
 from photutils.utils._moments import adaptive_moments_errors
 from photutils.utils._optional_deps import HAS_GWCS, HAS_MATPLOTLIB
 
