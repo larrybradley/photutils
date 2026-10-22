@@ -5,7 +5,6 @@ Tests for the batch Kron radius Cython kernel.
 
 import math
 import warnings
-from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import astropy.units as u
@@ -18,6 +17,7 @@ from photutils.segmentation._batch_catalog import batch_kron_radius
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
 from photutils.segmentation.utils import _mask_to_mirrored_value
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 
 def _reference_measured_kron_radius(cat):
@@ -307,18 +307,22 @@ def test_skip_rows(scene):
     assert np.all(np.isfinite(result[1:]))
 
 
-def test_thread_safety(scene):
-    cat = make_catalog(scene)
-    inp = _driver_inputs(cat)
-    expected = _call_driver(dict(inp))
+@pytest.fixture(name='serial_driver', scope='module')
+def fixture_serial_driver(scene):
+    """
+    Return the driver inputs and the serial driver result.
+    """
+    inp = _driver_inputs(make_catalog(scene))
+    return inp, _call_driver(dict(inp))
 
-    def run(_):
-        return _call_driver(dict(inp))
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(run, range(8)))
-    for result in results:
-        assert_allclose(result, expected, rtol=0, atol=0)
+@pytest.mark.force_parallel_threads(4)
+@pytest.mark.iterations(2)
+def test_thread_safety(serial_driver):
+    inp, expected = serial_driver
+    with fail_on_warning():
+        result = _call_driver(dict(inp))
+    assert_allclose(result, expected, rtol=0, atol=0)
 
 
 def test_catalog_kron_radius(scene):

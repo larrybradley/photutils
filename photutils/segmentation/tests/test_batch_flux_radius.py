@@ -4,7 +4,6 @@ Tests for the batch flux_radius solve driver.
 """
 
 import math
-from concurrent.futures import ThreadPoolExecutor
 
 import astropy.units as u
 import numpy as np
@@ -20,6 +19,7 @@ from photutils.segmentation._batch_results import BatchFluxRadiusArgs
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
 from photutils.segmentation.utils import _mask_to_mirrored_value
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 # The batch solver accumulates the flux in a different order from the
 # reference, which perturbs the Brent iteration path, so the roots can
@@ -480,18 +480,22 @@ def test_prepare_shape_guard(scene, name):
         _call_prepare(inp)
 
 
-def test_prepare_thread_safety(scene):
-    cat = make_catalog(scene)
-    inp = _prepare_inputs(cat)
-    expected = _call_prepare(dict(inp))
+@pytest.fixture(name='serial_prepare', scope='module')
+def fixture_serial_prepare(scene):
+    """
+    Return the prepare inputs and the serial prepare result.
+    """
+    inp = _prepare_inputs(make_catalog(scene))
+    return inp, _call_prepare(dict(inp))
 
-    def run(_):
-        return _call_prepare(dict(inp))
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(run, range(8)))
-    for result in results:
-        _assert_args_equal(result, _unpack_args(expected))
+@pytest.mark.force_parallel_threads(4)
+@pytest.mark.iterations(2)
+def test_prepare_thread_safety(serial_prepare):
+    inp, expected = serial_prepare
+    with fail_on_warning():
+        result = _call_prepare(dict(inp))
+    _assert_args_equal(result, _unpack_args(expected))
 
 
 def test_catalog_flux_radius(scene):
