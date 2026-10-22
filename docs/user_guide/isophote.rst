@@ -78,7 +78,7 @@ degrees, and it is not at the center of the image::
 
     >>> import numpy as np
     >>> from astropy.modeling.models import Sersic2D
-    >>> from photutils.datasets import make_noise_image
+    >>> from photutils.simulation import make_noise_image
 
     >>> galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
     ...                   y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -94,7 +94,7 @@ degrees, and it is not at the center of the image::
     import numpy as np
     from astropy.modeling.models import Sersic2D
     from astropy.visualization import simple_norm
-    from photutils.datasets import make_noise_image
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -141,8 +141,8 @@ be plotted:
     import numpy as np
     from astropy.modeling.models import Sersic2D
     from astropy.visualization import simple_norm
-    from photutils.datasets import make_noise_image
     from photutils.isophote import EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -215,8 +215,8 @@ position as a function of the semimajor axis length:
     import matplotlib.pyplot as plt
     import numpy as np
     from astropy.modeling.models import Sersic2D
-    from photutils.datasets import make_noise_image
     from photutils.isophote import Ellipse, EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -269,8 +269,8 @@ Let's plot it to show the surface brightness profile of the galaxy:
     import matplotlib.pyplot as plt
     import numpy as np
     from astropy.modeling.models import Sersic2D
-    from photutils.datasets import make_noise_image
     from photutils.isophote import Ellipse, EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -505,8 +505,8 @@ intensities should show no systematic variation with the angle:
     import numpy as np
     from astropy.modeling.models import Sersic2D
     from astropy.visualization import simple_norm
-    from photutils.datasets import make_noise_image
     from photutils.isophote import Ellipse, EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -653,8 +653,8 @@ model images of the two fits (see :ref:`isophote-model-image`):
     from astropy.stats import SigmaClip
     from astropy.visualization import simple_norm
     from matplotlib.patches import Circle
-    from photutils.datasets import make_noise_image
     from photutils.isophote import Ellipse, EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -945,8 +945,8 @@ pointed along the major axis, while the fitted ellipses are not:
     import numpy as np
     from astropy.modeling.models import GeneralSersic2D, Sersic2D
     from astropy.visualization import simple_norm
-    from photutils.datasets import make_noise_image
     from photutils.isophote import Ellipse, EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -991,8 +991,8 @@ original galaxy for comparison:
     import matplotlib.pyplot as plt
     import numpy as np
     from astropy.modeling.models import GeneralSersic2D, Sersic2D
-    from photutils.datasets import make_noise_image
     from photutils.isophote import Ellipse, EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -1063,8 +1063,8 @@ residual image:
     import numpy as np
     from astropy.modeling.models import Sersic2D
     from astropy.visualization import simple_norm
-    from photutils.datasets import make_noise_image
     from photutils.isophote import Ellipse, EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     galaxy = Sersic2D(amplitude=10.0, r_eff=30.0, n=2.0, x_0=160.0,
                       y_0=140.0, ellip=0.4, theta=np.deg2rad(40.0))
@@ -1122,8 +1122,8 @@ residuals of the two models of the disky galaxy::
     import numpy as np
     from astropy.modeling.models import GeneralSersic2D
     from astropy.visualization import simple_norm
-    from photutils.datasets import make_noise_image
     from photutils.isophote import Ellipse, EllipseGeometry
+    from photutils.simulation import make_noise_image
 
     shape = (300, 300)
     yy, xx = np.mgrid[0:300, 0:300]
