@@ -175,6 +175,14 @@ New Features
     pixel and sky error covariance matrices of the centroid positions
     and their off-diagonal covariance terms. [#2594]
 
+- ``photutils.simulation``
+
+  - Added a new ``photutils.simulation`` subpackage for making simulated
+    images and scoring source-detection algorithms on them. It starts
+    with versions of the ``photutils.datasets`` tools and of
+    ``photutils.psf.make_psf_model_image`` whose optional arguments are
+    keyword-only. [#XXXX]
+
 Bug Fixes
 ^^^^^^^^^
 
@@ -546,6 +554,13 @@ API Changes
     ``photutils.asdf.extension`` instead. The ASDF tags and schema URIs
     are unchanged, so existing ASDF files remain readable. [#2540]
 
+- ``photutils.datasets``
+
+  - The ``photutils.datasets`` functions are deprecated and will be
+    removed in version 4.0. Use the functions of the same name in
+    ``photutils.simulation`` instead. Their optional arguments are
+    keyword-only. [#XXXX]
+
 - ``photutils.isophote``
 
   - The ``maxgerr`` and ``going_inwards`` keywords of
@@ -865,6 +880,10 @@ API Changes
     columns before the ``_cen`` and ``_pos`` columns. A name with an
     underscore (e.g., ``x_centroid``) is now always used before the
     name without it (e.g., ``xcentroid``). [#2566]
+
+  - ``make_psf_model_image`` is deprecated and will be removed in
+    version 4.0. Use ``photutils.simulation.make_psf_model_image``
+    instead. [#XXXX]
 
 - ``photutils.segmentation``
 
