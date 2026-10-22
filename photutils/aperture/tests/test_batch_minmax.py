@@ -4,8 +4,6 @@ Tests for the batch minimum/maximum kernel and the sort-free
 ApertureStats ``min`` and ``max`` path.
 """
 
-from concurrent.futures import ThreadPoolExecutor
-
 import numpy as np
 import pytest
 from astropy.stats import SigmaClip
@@ -13,6 +11,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 
 from photutils.aperture import ApertureStats, CircularAperture
 from photutils.aperture._batch_stats import batch_minmax
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 
 def _packed(rng, counts):
@@ -47,18 +46,24 @@ def test_kernel_single_value_and_duplicates():
     assert_array_equal(vmax, [2.0, 5.0, 7.0])
 
 
-def test_kernel_thread_safety():
+@pytest.fixture(name='serial_minmax')
+def fixture_serial_minmax():
+    """
+    Return packed input arrays and the serial batch_minmax result.
+    """
     rng = np.random.default_rng(4)
-    values, starts, counts = _packed(rng, rng.integers(1, 30, 200))
-    expected = batch_minmax(values, starts, counts)
+    inputs = _packed(rng, rng.integers(1, 30, 200))
+    return inputs, batch_minmax(*inputs)
 
-    def run(_):
-        return batch_minmax(values, starts, counts)
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for result in pool.map(run, range(8)):
-            for got, want in zip(result, expected, strict=True):
-                assert_array_equal(got, want)
+@pytest.mark.force_parallel_threads(4)
+@pytest.mark.iterations(2)
+def test_kernel_thread_safety(serial_minmax):
+    inputs, expected = serial_minmax
+    with fail_on_warning():
+        result = batch_minmax(*inputs)
+    for got, want in zip(result, expected, strict=True):
+        assert_array_equal(got, want)
 
 
 @pytest.fixture
