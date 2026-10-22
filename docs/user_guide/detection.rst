@@ -76,8 +76,8 @@ stars with :func:`~photutils.background.make_morans_i_mask`::
     >>> import numpy as np
     >>> from astropy.stats import sigma_clipped_stats
     >>> from photutils.background import make_morans_i_mask
-    >>> from photutils.datasets import make_noise_image
-    >>> from photutils.psf import MoffatPRF, make_psf_model_image
+    >>> from photutils.psf import MoffatPRF
+    >>> from photutils.simulation import make_noise_image, make_psf_model_image
     >>> psf_model = MoffatPRF(alpha=1.33, beta=2.5)
     >>> data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
     ...                                flux=(1000, 10000), min_separation=25,
@@ -152,9 +152,9 @@ Let's plot the image and mark the location of detected sources:
     from astropy.visualization import simple_norm
     from photutils.aperture import CircularAperture
     from photutils.background import make_morans_i_mask
-    from photutils.datasets import make_noise_image
     from photutils.detection import DAOStarFinder
-    from photutils.psf import MoffatPRF, make_psf_model_image
+    from photutils.psf import MoffatPRF
+    from photutils.simulation import make_noise_image, make_psf_model_image
 
     psf_model = MoffatPRF(alpha=1.33, beta=2.5)
     data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
@@ -202,9 +202,9 @@ rectangular regions. No sources will be detected in the masked regions::
     from astropy.visualization import simple_norm
     from photutils.aperture import CircularAperture, RectangularAperture
     from photutils.background import make_morans_i_mask
-    from photutils.datasets import make_noise_image
     from photutils.detection import DAOStarFinder
-    from photutils.psf import MoffatPRF, make_psf_model_image
+    from photutils.psf import MoffatPRF
+    from photutils.simulation import make_noise_image, make_psf_model_image
 
     psf_model = MoffatPRF(alpha=1.33, beta=2.5)
     data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
@@ -289,9 +289,9 @@ Let's plot the location of the detected peaks in the image:
     from astropy.visualization import simple_norm
     from photutils.aperture import CircularAperture
     from photutils.background import make_morans_i_mask
-    from photutils.datasets import make_noise_image
     from photutils.detection import find_peaks
-    from photutils.psf import MoffatPRF, make_psf_model_image
+    from photutils.psf import MoffatPRF
+    from photutils.simulation import make_noise_image, make_psf_model_image
 
     psf_model = MoffatPRF(alpha=1.33, beta=2.5)
     data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
