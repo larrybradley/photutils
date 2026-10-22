@@ -28,6 +28,7 @@ from photutils.aperture._batch_stats import batch_aperture_gather
 from photutils.aperture.circle import CircularAperture
 from photutils.aperture.stats import ApertureStats
 from photutils.datasets import make_100gaussians_image
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 N_THREADS = 8
 N_CALLS_PER_THREAD = 4
@@ -89,6 +90,20 @@ _STATS_PROPERTIES = ('mean', 'median', 'std', 'mad_std', 'biweight_location',
                      'sum', 'var', 'centroid')
 
 
+def _mixed_gather(inputs, spec):
+    """
+    Return the gatherer result for the shared inputs and an aperture
+    shape spec.
+    """
+    data, mask, positions = inputs
+    shape_code, params, ext_x, ext_y = spec
+    params = np.array(params, dtype=np.float64)
+    local_bkg = np.linspace(0.0, 0.5, positions.shape[0])
+    return batch_aperture_gather(data, mask, positions, shape_code, params,
+                                 ext_x, ext_y, 0.0, 0.0,
+                                 local_bkg=local_bkg)
+
+
 class TestBatchApertureGather:
     """
     Tests for the batch_aperture_gather Cython driver.
@@ -116,50 +131,71 @@ class TestBatchApertureGather:
 
         _assert_gather_equal(none_result, zero_result)
 
-    @pytest.mark.parametrize(('shape_code', 'params', 'ext_x', 'ext_y'),
-                             _GATHER_SPECS)
-    def test_threadsafe(self, shape_code, params, ext_x, ext_y):
+    @pytest.fixture(name='serial_gather')
+    def fixture_serial_gather(self, shape_code, params, ext_x, ext_y):
+        """
+        Return a function that calls the gatherer with the test inputs
+        and its serial result.
+        """
         data, mask, positions = _gather_inputs()
         params = np.array(params, dtype=np.float64)
         local_bkg = np.linspace(0.0, 0.5, positions.shape[0])
 
-        def fn():
+        def gather():
             return batch_aperture_gather(data, mask, positions, shape_code,
                                          params, ext_x, ext_y, 0.0, 0.0,
                                          local_bkg=local_bkg)
 
-        expected = fn()
-        with ThreadPoolExecutor(max_workers=N_THREADS) as ex:
-            futures = [ex.submit(fn)
-                       for _ in range(N_THREADS * N_CALLS_PER_THREAD)]
-            for future in futures:
-                _assert_gather_equal(future.result(), expected)
+        return gather, gather()
 
-    def test_mixed_concurrent(self):
+    @pytest.mark.force_parallel_threads(N_THREADS)
+    @pytest.mark.iterations(N_CALLS_PER_THREAD)
+    @pytest.mark.parametrize(('shape_code', 'params', 'ext_x', 'ext_y'),
+                             _GATHER_SPECS)
+    def test_threadsafe(self, serial_gather):
+        gather, expected = serial_gather
+        with fail_on_warning():
+            result = gather()
+        _assert_gather_equal(result, expected)
+
+    @pytest.fixture(name='serial_mixed_gather')
+    def fixture_serial_mixed_gather(self):
+        """
+        Return shared gatherer inputs and the serial results, keyed by
+        shape code.
+        """
+        inputs = _gather_inputs()
+        return inputs, {spec[0]: _mixed_gather(inputs, spec)
+                        for spec in _GATHER_SPECS}
+
+    @pytest.mark.force_parallel_threads(N_THREADS)
+    @pytest.mark.iterations(len(_GATHER_SPECS))
+    def test_mixed_concurrent(self, serial_mixed_gather, thread_index,
+                              iteration_index):
         """
         Run every aperture shape through the gatherer concurrently.
 
-        Mixing shapes within the thread pool surfaces interference between
+        Mixing shapes across the threads surfaces interference between
         calls if any shared mutable state (e.g., a module-level scratch
-        buffer) were introduced into the ``nogil`` gather loop.
+        buffer) were introduced into the ``nogil`` gather loop. Each
+        thread changes the shape it uses in every iteration.
         """
-        data, mask, positions = _gather_inputs()
-        local_bkg = np.linspace(0.0, 0.5, positions.shape[0])
+        inputs, expected = serial_mixed_gather
+        index = (thread_index + iteration_index) % len(_GATHER_SPECS)
+        spec = _GATHER_SPECS[index]
+        with fail_on_warning():
+            result = _mixed_gather(inputs, spec)
+        _assert_gather_equal(result, expected[spec[0]])
 
-        def task(spec):
-            shape_code, params, ext_x, ext_y = spec
-            params = np.array(params, dtype=np.float64)
-            return batch_aperture_gather(data, mask, positions, shape_code,
-                                         params, ext_x, ext_y, 0.0, 0.0,
-                                         local_bkg=local_bkg)
 
-        expected = {spec[0]: task(spec) for spec in _GATHER_SPECS}
-
-        with ThreadPoolExecutor(max_workers=N_THREADS) as ex:
-            futures = {ex.submit(task, spec): spec[0]
-                       for spec in _GATHER_SPECS for _ in range(N_THREADS)}
-            for fut, shape_code in futures.items():
-                _assert_gather_equal(fut.result(), expected[shape_code])
+def _compute_stats(data, error, aperture, sigma_clip):
+    """
+    Return the ApertureStats statistics that the tests compare, keyed by
+    property name.
+    """
+    stats = ApertureStats(data, aperture, error=error, sigma_clip=sigma_clip)
+    return {name: np.asarray(getattr(stats, name))
+            for name in _STATS_PROPERTIES}
 
 
 class TestApertureStatsThreadSafety:
@@ -168,12 +204,11 @@ class TestApertureStatsThreadSafety:
     concurrently.
     """
 
-    @pytest.mark.parametrize('use_sigma_clip', [False, True])
-    def test_concurrent_stats(self, use_sigma_clip):
+    @pytest.fixture(name='serial_stats')
+    def fixture_serial_stats(self, use_sigma_clip):
         """
-        Test that `ApertureStats` releases the GIL and is thread-safe by
-        running many concurrent calls that drive the ``_batch_stats`` nogil
-        kernels and checking that they all give identical results.
+        Return the shared ApertureStats inputs and the serial
+        statistics.
         """
         data = make_100gaussians_image()
         error = np.sqrt(np.abs(data))
@@ -182,22 +217,24 @@ class TestApertureStatsThreadSafety:
         aperture = CircularAperture(positions, r=6.0)
         sigma_clip = (SigmaClip(sigma=3.0, maxiters=10) if use_sigma_clip
                       else None)
+        inputs = (data, error, aperture, sigma_clip)
+        return inputs, _compute_stats(*inputs)
 
-        def compute():
-            stats = ApertureStats(data, aperture, error=error,
-                                  sigma_clip=sigma_clip)
-            return {name: np.asarray(getattr(stats, name))
-                    for name in _STATS_PROPERTIES}
-
-        expected = compute()
-        with ThreadPoolExecutor(max_workers=N_THREADS) as ex:
-            futures = [ex.submit(compute)
-                       for _ in range(N_THREADS * N_CALLS_PER_THREAD)]
-            for future in futures:
-                result = future.result()
-                for name in _STATS_PROPERTIES:
-                    assert_allclose(result[name], expected[name],
-                                    rtol=0, atol=0, equal_nan=True)
+    @pytest.mark.force_parallel_threads(N_THREADS)
+    @pytest.mark.iterations(N_CALLS_PER_THREAD)
+    @pytest.mark.parametrize('use_sigma_clip', [False, True])
+    def test_concurrent_stats(self, serial_stats):
+        """
+        Test that `ApertureStats` releases the GIL and is thread-safe by
+        running many concurrent calls that drive the ``_batch_stats`` nogil
+        kernels and checking that they all give identical results.
+        """
+        inputs, expected = serial_stats
+        with fail_on_warning():
+            result = _compute_stats(*inputs)
+        for name in _STATS_PROPERTIES:
+            assert_allclose(result[name], expected[name], rtol=0, atol=0,
+                            equal_nan=True)
 
     def test_shared_instance(self):
         """
