@@ -12,12 +12,14 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import pytest
 from astropy.modeling.models import Moffat2D
 from astropy.table import QTable
 from numpy.testing import assert_equal
 
 from photutils.datasets import (make_model_image, make_model_params,
                                 make_noise_image)
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 N_THREADS = 8
 N_CALLS = 10
@@ -40,11 +42,15 @@ def _run_concurrently(task, *, n_threads=N_THREADS):
         return [result for future in futures for result in future.result()]
 
 
-def test_concurrent_make_model_image():
+MODEL_IMAGE_SHAPE = (100, 100)
+MODEL_SHAPE = (11, 11)
+
+
+@pytest.fixture(name='model_image_inputs')
+def fixture_model_image_inputs():
     """
-    Test that concurrent make_model_image calls sharing a single model
-    instance and parameter table return results identical to a serial
-    call and do not modify the shared model.
+    Return a shared model instance, its parameter table, and the serial
+    make_model_image result.
     """
     params = QTable()
     params['x_0'] = [25.0, 50.0, 75.0]
@@ -52,54 +58,75 @@ def test_concurrent_make_model_image():
     params['gamma'] = [1.7, 2.32, 5.8]
     params['alpha'] = [2.9, 5.7, 4.6]
     model = Moffat2D(amplitude=1)
+    expected = make_model_image(MODEL_IMAGE_SHAPE, model, params,
+                                model_shape=MODEL_SHAPE)
+    return model, params, expected
+
+
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(N_CALLS)
+def test_concurrent_make_model_image(model_image_inputs):
+    """
+    Test that concurrent make_model_image calls sharing a single model
+    instance and parameter table return results identical to a serial
+    call and do not modify the shared model.
+    """
+    model, params, expected = model_image_inputs
     model_params_orig = model.parameters.copy()
-    shape = (100, 100)
-    model_shape = (11, 11)
-    expected = make_model_image(shape, model, params,
-                                model_shape=model_shape)
-
-    def task():
-        return make_model_image(shape, model, params,
-                                model_shape=model_shape)
-
-    for result in _run_concurrently(task):
-        assert_equal(result, expected)
-
+    with fail_on_warning():
+        result = make_model_image(MODEL_IMAGE_SHAPE, model, params,
+                                  model_shape=MODEL_SHAPE)
+    assert_equal(result, expected)
     assert_equal(model.parameters, model_params_orig)
 
 
-def test_concurrent_make_model_params():
+MODEL_PARAMS_KWARGS = {'flux': (100, 500), 'min_separation': 3, 'seed': 0}
+
+
+@pytest.fixture(name='model_params')
+def fixture_model_params():
+    """
+    Return the serial result of a seeded make_model_params call.
+    """
+    return make_model_params((100, 100), 5, **MODEL_PARAMS_KWARGS)
+
+
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(N_CALLS)
+def test_concurrent_make_model_params(model_params):
     """
     Test that concurrent seeded make_model_params calls return results
     identical to a serial call.
     """
-    kwargs = {'flux': (100, 500), 'min_separation': 3, 'seed': 0}
-    expected = make_model_params((100, 100), 5, **kwargs)
-
-    def task():
-        return make_model_params((100, 100), 5, **kwargs)
-
-    for result in _run_concurrently(task):
-        assert_equal(result['x_0'], expected['x_0'])
-        assert_equal(result['y_0'], expected['y_0'])
-        assert_equal(result['flux'], expected['flux'])
+    with fail_on_warning():
+        result = make_model_params((100, 100), 5, **MODEL_PARAMS_KWARGS)
+    assert_equal(result['x_0'], model_params['x_0'])
+    assert_equal(result['y_0'], model_params['y_0'])
+    assert_equal(result['flux'], model_params['flux'])
 
 
-def test_concurrent_make_noise_image():
+NOISE_KWARGS = {'distribution': 'gaussian', 'mean': 0.0, 'stddev': 2.0,
+                'seed': 123}
+
+
+@pytest.fixture(name='noise_image')
+def fixture_noise_image():
+    """
+    Return the serial result of a seeded make_noise_image call.
+    """
+    return make_noise_image((100, 100), **NOISE_KWARGS)
+
+
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(N_CALLS)
+def test_concurrent_make_noise_image(noise_image):
     """
     Test that concurrent seeded make_noise_image calls return results
     identical to a serial call.
     """
-    shape = (100, 100)
-    kwargs = {'distribution': 'gaussian', 'mean': 0.0, 'stddev': 2.0,
-              'seed': 123}
-    expected = make_noise_image(shape, **kwargs)
-
-    def task():
-        return make_noise_image(shape, **kwargs)
-
-    for result in _run_concurrently(task):
-        assert_equal(result, expected)
+    with fail_on_warning():
+        result = make_noise_image((100, 100), **NOISE_KWARGS)
+    assert_equal(result, noise_image)
 
 
 def test_concurrent_make_noise_image_unseeded_streams():
