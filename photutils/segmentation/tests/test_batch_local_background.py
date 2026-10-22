@@ -3,7 +3,6 @@
 Tests for the batch local background kernel.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -15,6 +14,7 @@ from photutils.segmentation import (SEGMENTATION_FLAGS, SegmentationImage,
                                     SourceCatalog, detect_sources)
 from photutils.segmentation._batch_catalog import batch_local_background
 from photutils.segmentation.tests._batch_scene import make_batch_scene
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 
 def _annulus_values(cat):
@@ -513,12 +513,20 @@ def test_n_threads(scene):
                        cat.local_background)
 
 
-def test_thread_safety(scene):
+@pytest.fixture(name='serial_local_bkg', scope='module')
+def fixture_serial_local_bkg(scene):
+    """
+    Return a shared catalog and its serial local background.
+    """
     cat = SourceCatalog(scene['data'], scene['segm'], mask=scene['mask'],
                         local_bkg_width=6)
-    expected = _kernel_local_background(cat)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda _: _kernel_local_background(cat),
-                                range(8)))
-    for result in results:
-        assert_array_equal(result, expected)
+    return cat, _kernel_local_background(cat)
+
+
+@pytest.mark.force_parallel_threads(4)
+@pytest.mark.iterations(2)
+def test_thread_safety(serial_local_bkg):
+    cat, expected = serial_local_bkg
+    with fail_on_warning():
+        result = _kernel_local_background(cat)
+    assert_array_equal(result, expected)
