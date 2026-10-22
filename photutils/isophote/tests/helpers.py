@@ -9,8 +9,8 @@ import astropy.units as u
 import numpy as np
 from astropy.table import QTable
 
-from photutils.datasets import make_noise_image
 from photutils.isophote.geometry import EllipseGeometry
+from photutils.simulation import make_noise_image
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 # The fixed parameters of a fit in which all the ellipse parameters are
