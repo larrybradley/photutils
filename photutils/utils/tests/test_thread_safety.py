@@ -9,39 +9,22 @@ serial calls. The interpolator and coordinate tools are read-only or
 pure, so concurrent calls must also match serial results.
 """
 
-import threading
-from concurrent.futures import ThreadPoolExecutor
-
 import numpy as np
+import pytest
 from astropy.stats import SigmaClip
 from numpy.testing import assert_equal
 
 from photutils.utils import CutoutImage, ImageDepth, ShepardIDWInterpolator
 from photutils.utils._coords import make_random_xycoords
-from photutils.utils.tests.thread_test_helpers import check_concurrent_deepcopy
+from photutils.utils.tests.thread_test_helpers import (
+    check_concurrent_deepcopy, fail_on_warning)
 
 N_THREADS = 8
-N_CALLS = 3
+N_DEPTH_ITERS = 2
 
 
-def _run_concurrently(task, *, n_threads=N_THREADS, n_calls=N_CALLS):
-    """
-    Run ``task`` in ``n_threads`` threads and return all results.
-
-    A barrier maximizes the overlap of the concurrent calls.
-    """
-    barrier = threading.Barrier(n_threads)
-
-    def worker():
-        barrier.wait()
-        return [task() for _ in range(n_calls)]
-
-    with ThreadPoolExecutor(max_workers=n_threads) as executor:
-        futures = [executor.submit(worker) for _ in range(n_threads)]
-        return [result for future in futures for result in future.result()]
-
-
-def _make_depth_inputs():
+@pytest.fixture(name='depth_inputs')
+def fixture_depth_inputs():
     """
     Return a noise image and a source mask for the ImageDepth tests.
     """
@@ -52,90 +35,129 @@ def _make_depth_inputs():
     return data, mask
 
 
-def test_concurrent_image_depth_shared_instance():
+@pytest.fixture(name='shared_depth')
+def fixture_shared_depth(depth_inputs):
+    """
+    Return a shared, seeded ImageDepth instance, its serial result, and
+    its serial fluxes.
+    """
+    data, mask = depth_inputs
+    depth = ImageDepth(3, n_sigma=5.0, n_apertures=50,
+                       n_iters=N_DEPTH_ITERS, mask_pad=2, overlap=True,
+                       seed=123, zeropoint=23.9, progress_bar=False)
+    expected = depth(data, mask)
+    return depth, expected, depth.fluxes
+
+
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(3)
+def test_concurrent_image_depth_shared_instance(shared_depth, depth_inputs):
     """
     Test that concurrent calls on a shared, seeded ImageDepth instance
     return results identical to a serial call and leave the result
     attributes consistent.
     """
-    data, mask = _make_depth_inputs()
-    n_iters = 2
-    depth = ImageDepth(3, n_sigma=5.0, n_apertures=50, n_iters=n_iters,
-                       mask_pad=2, overlap=True, seed=123, zeropoint=23.9,
-                       progress_bar=False)
-    expected = depth(data, mask)
-    expected_fluxes = depth.fluxes
+    depth, expected, expected_fluxes = shared_depth
+    data, mask = depth_inputs
+    with fail_on_warning():
+        result = depth(data, mask)
+    assert_equal(result, expected)
 
-    def task():
-        return depth(data, mask)
-
-    for result in _run_concurrently(task):
-        assert_equal(result, expected)
-
-    # The result attributes reflect a single completed call
-    assert len(depth.fluxes) == n_iters
-    assert len(depth.apertures) == n_iters
-    assert len(depth.flux_limits) == n_iters
+    # The result attributes always reflect a single completed call
+    assert len(depth.fluxes) == N_DEPTH_ITERS
+    assert len(depth.apertures) == N_DEPTH_ITERS
+    assert len(depth.flux_limits) == N_DEPTH_ITERS
     for fluxes, fluxes_exp in zip(depth.fluxes, expected_fluxes, strict=True):
         assert_equal(fluxes, fluxes_exp)
 
 
-def test_concurrent_image_depth_shared_sigma_clip():
+def _make_depth(sigma_clip):
+    """
+    Return a seeded ImageDepth instance that uses the input SigmaClip
+    instance.
+    """
+    return ImageDepth(3, n_sigma=5.0, n_apertures=50, n_iters=1,
+                      mask_pad=2, overlap=True, seed=42,
+                      sigma_clip=sigma_clip, progress_bar=False)
+
+
+@pytest.fixture(name='shared_sigma_clip')
+def fixture_shared_sigma_clip(depth_inputs):
+    """
+    Return a shared SigmaClip instance and the serial ImageDepth result
+    that uses it.
+    """
+    sigma_clip = SigmaClip(sigma=3.0, maxiters=5)
+    return sigma_clip, _make_depth(sigma_clip)(*depth_inputs)
+
+
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(3)
+def test_concurrent_image_depth_shared_sigma_clip(shared_sigma_clip,
+                                                  depth_inputs):
     """
     Test that ImageDepth instances sharing a user-input SigmaClip
     instance can run concurrently, producing results identical to
     serial calls (each call must use a local copy of the SigmaClip
     instance).
     """
-    data, mask = _make_depth_inputs()
-    sigma_clip = SigmaClip(sigma=3.0, maxiters=5)
-
-    def make_depth():
-        return ImageDepth(3, n_sigma=5.0, n_apertures=50, n_iters=1,
-                          mask_pad=2, overlap=True, seed=42,
-                          sigma_clip=sigma_clip, progress_bar=False)
-
-    expected = make_depth()(data, mask)
-
-    def task():
-        return make_depth()(data, mask)
-
-    for result in _run_concurrently(task):
-        assert_equal(result, expected)
+    sigma_clip, expected = shared_sigma_clip
+    with fail_on_warning():
+        result = _make_depth(sigma_clip)(*depth_inputs)
+    assert_equal(result, expected)
 
 
-def test_concurrent_idw_interpolator():
+@pytest.fixture(name='shared_idw')
+def fixture_shared_idw():
     """
-    Test that concurrent queries of a shared ShepardIDWInterpolator
-    return results identical to a serial call.
+    Return a shared ShepardIDWInterpolator, the query positions, and
+    the serial result.
     """
     rng = np.random.default_rng(0)
     coords = rng.random((500, 2))
     values = np.sin(coords[:, 0] + coords[:, 1])
     interp = ShepardIDWInterpolator(coords, values)
     positions = rng.random((100, 2))
-    expected = interp(positions)
-
-    def task():
-        return interp(positions)
-
-    for result in _run_concurrently(task, n_calls=10):
-        assert_equal(result, expected)
+    return interp, positions, interp(positions)
 
 
-def test_concurrent_make_random_xycoords():
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(10)
+def test_concurrent_idw_interpolator(shared_idw):
+    """
+    Test that concurrent queries of a shared ShepardIDWInterpolator
+    return results identical to a serial call.
+    """
+    interp, positions, expected = shared_idw
+    with fail_on_warning():
+        result = interp(positions)
+    assert_equal(result, expected)
+
+
+RANDOM_XYCOORDS_ARGS = (100, (0, 500), (0, 300))
+RANDOM_XYCOORDS_KWARGS = {'min_separation': 2.0, 'seed': 7}
+
+
+@pytest.fixture(name='random_xycoords')
+def fixture_random_xycoords():
+    """
+    Return the serial result of a seeded make_random_xycoords call.
+    """
+    return make_random_xycoords(*RANDOM_XYCOORDS_ARGS,
+                                **RANDOM_XYCOORDS_KWARGS)
+
+
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(10)
+def test_concurrent_make_random_xycoords(random_xycoords):
     """
     Test that concurrent seeded make_random_xycoords calls return
     results identical to a serial call.
     """
-    kwargs = {'min_separation': 2.0, 'seed': 7}
-    expected = make_random_xycoords(100, (0, 500), (0, 300), **kwargs)
-
-    def task():
-        return make_random_xycoords(100, (0, 500), (0, 300), **kwargs)
-
-    for result in _run_concurrently(task, n_calls=10):
-        assert_equal(result, expected)
+    with fail_on_warning():
+        result = make_random_xycoords(*RANDOM_XYCOORDS_ARGS,
+                                      **RANDOM_XYCOORDS_KWARGS)
+    assert_equal(result, random_xycoords)
 
 
 def test_concurrent_cutout_image_deepcopy():
