@@ -3,7 +3,6 @@
 Tests for the batch moments Cython kernels.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -15,6 +14,7 @@ from photutils.segmentation._batch_catalog import (batch_central_moments,
                                                    batch_raw_moments)
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 
 def _moment_cutout(cat, i):
@@ -427,13 +427,19 @@ def test_moment_err_shape_guard(scene, name):
         _call_err(inp)
 
 
-def test_thread_safety(scene):
-    cat = make_catalog(scene)
-    inp = _driver_inputs(cat)
+@pytest.fixture(name='serial_driver', scope='module')
+def fixture_serial_driver(scene):
+    """
+    Return the driver inputs and the serial raw moments.
+    """
+    inp = _driver_inputs(make_catalog(scene))
+    return inp, _call_raw(inp)
 
-    expected = _call_raw(inp)
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        results = list(executor.map(lambda _: _call_raw(inp),
-                                    range(16)))
-    for res in results:
-        assert_allclose(res, expected, rtol=0, atol=0, equal_nan=True)
+
+@pytest.mark.force_parallel_threads(8)
+@pytest.mark.iterations(2)
+def test_thread_safety(serial_driver):
+    inp, expected = serial_driver
+    with fail_on_warning():
+        result = _call_raw(inp)
+    assert_allclose(result, expected, rtol=0, atol=0, equal_nan=True)
