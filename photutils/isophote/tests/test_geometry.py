@@ -16,10 +16,10 @@ from numpy.testing import assert_allclose, assert_array_equal
 from scipy.integrate import quad
 
 from photutils.aperture import EllipticalAperture
-from photutils.datasets import make_noise_image
 from photutils.isophote.geometry import EllipseGeometry, _format_repr_value
 from photutils.isophote.tests.helpers import (make_geometry, make_test_image,
                                               record_deprecation_warnings)
+from photutils.simulation import make_noise_image
 
 # Numbers without units, as Python and NumPy floats and integers
 NUMBERS = [0.5, 1, np.float32(0.5), np.float64(0.5), np.int64(1)]
