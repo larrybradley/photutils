@@ -33,7 +33,7 @@ from photutils.aperture import (CircularAnnulus, CircularAperture,
                                 SkyEllipticalAperture, SkyPillAnnulus,
                                 SkyPillAperture, SkyRectangularAnnulus,
                                 SkyRectangularAperture)
-from photutils.datasets import make_gwcs
+from photutils.simulation import make_gwcs
 from photutils.utils._optional_deps import HAS_GWCS
 from photutils.utils.tests.wcs_test_helpers import SIP_WCS_PARAM, CountingWCS
 

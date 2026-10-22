@@ -15,11 +15,11 @@ from astropy.stats import SigmaClip
 from astropy.utils.exceptions import AstropyUserWarning
 from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 
-from photutils.datasets import make_noise_image
 from photutils.isophote.ellipse import Ellipse
 from photutils.isophote.geometry import EllipseGeometry
 from photutils.isophote.isophote import Isophote, IsophoteList
 from photutils.isophote.tests.helpers import make_test_image
+from photutils.simulation import make_noise_image
 
 # The center of the off-center galaxy and the position angle of the
 # tilted galaxies
