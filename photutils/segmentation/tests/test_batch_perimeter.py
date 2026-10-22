@@ -3,7 +3,6 @@
 Tests for the batch perimeter kernel.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 
 import astropy.units as u
 import numpy as np
@@ -14,6 +13,7 @@ from photutils.segmentation import SegmentationImage, SourceCatalog
 from photutils.segmentation._batch_catalog import batch_perimeter
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 
 def _reference_perimeter(cat):
@@ -188,15 +188,19 @@ def test_shape_guard(scene):
         _call_driver(inp)
 
 
-def test_thread_safety(scene):
-    cat = make_catalog(scene)
-    inp = _driver_inputs(cat)
-    expected = _call_driver(dict(inp))
+@pytest.fixture(name='serial_driver', scope='module')
+def fixture_serial_driver(scene):
+    """
+    Return the driver inputs and the serial driver result.
+    """
+    inp = _driver_inputs(make_catalog(scene))
+    return inp, _call_driver(dict(inp))
 
-    def run(_):
-        return _call_driver(dict(inp))
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(run, range(8)))
-    for result in results:
-        assert_array_equal(result, expected)
+@pytest.mark.force_parallel_threads(4)
+@pytest.mark.iterations(2)
+def test_thread_safety(serial_driver):
+    inp, expected = serial_driver
+    with fail_on_warning():
+        result = _call_driver(dict(inp))
+    assert_array_equal(result, expected)

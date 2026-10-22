@@ -5,7 +5,6 @@ Tests for the batch centroid_win Cython driver.
 
 import math
 import warnings
-from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -18,6 +17,7 @@ from photutils.segmentation._batch_catalog import batch_centroid_win
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
 from photutils.segmentation.utils import _mask_to_mirrored_value
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 
 def _reference_iterate_centroid_win(label, xcen, ycen, rad_hl,
@@ -331,24 +331,35 @@ def test_shape_guard(scene, name):
         _call_driver(inp)
 
 
-def test_thread_safety(scene):
-    cat = make_catalog(scene)
-    inp = _driver_inputs(cat)
+def _call_win(inp, max_aper_size):
+    """
+    Return the batch_centroid_win result for the driver inputs.
+    """
+    return batch_centroid_win(
+        inp['data'], error=inp['error'], mask=inp['mask'],
+        segm=inp['segm'], labels=inp['labels'], xcen0=inp['xcen0'],
+        ycen0=inp['ycen0'], sigma=inp['sigma'], skip=inp['skip'],
+        seg_method=4, compute_err=1, max_aper_size=max_aper_size)
+
+
+@pytest.fixture(name='serial_driver', scope='module')
+def fixture_serial_driver(scene):
+    """
+    Return the driver inputs, the aperture size limit, and the serial
+    driver result.
+    """
+    inp = _driver_inputs(make_catalog(scene))
     max_aper_size = max(scene['data'].size, 1_000_000)
+    return inp, max_aper_size, _call_win(inp, max_aper_size)
 
-    def run():
-        return batch_centroid_win(
-            inp['data'], error=inp['error'], mask=inp['mask'],
-            segm=inp['segm'], labels=inp['labels'],
-            xcen0=inp['xcen0'], ycen0=inp['ycen0'],
-            sigma=inp['sigma'], skip=inp['skip'], seg_method=4,
-            compute_err=1, max_aper_size=max_aper_size)
 
-    expected = run()
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        results = list(executor.map(lambda _: run(), range(16)))
-    for res in results:
-        assert_allclose(res, expected, rtol=0, atol=0, equal_nan=True)
+@pytest.mark.force_parallel_threads(8)
+@pytest.mark.iterations(2)
+def test_thread_safety(serial_driver):
+    inp, max_aper_size, expected = serial_driver
+    with fail_on_warning():
+        result = _call_win(inp, max_aper_size)
+    assert_allclose(result, expected, rtol=0, atol=0, equal_nan=True)
 
 
 def test_catalog_centroid_win(scene):
