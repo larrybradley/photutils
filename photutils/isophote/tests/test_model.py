@@ -5,7 +5,6 @@ Tests for the model module.
 
 import copy
 import warnings
-from concurrent.futures import ThreadPoolExecutor
 
 import astropy.units as u
 import numpy as np
@@ -22,6 +21,7 @@ from photutils.isophote.ellipse import Ellipse
 from photutils.isophote.geometry import EllipseGeometry
 from photutils.isophote.isophote import IsophoteList
 from photutils.isophote.tests.helpers import make_test_image
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 
 @pytest.fixture(name='isolist_shared', scope='module')
@@ -380,28 +380,28 @@ class TestBuildEllipseModelC:
     Test the Cython kernel that builds the model image.
     """
 
-    def test_threadsafe(self):
+    @pytest.fixture(name='ellipse_model_inputs')
+    @classmethod
+    def fixture_ellipse_model_inputs(cls):
+        """
+        Return the isophote arrays for the thread-safety test and the
+        serial result.
+        """
+        inputs = _model_arrays(64)
+        return inputs, build_ellipse_model_c(100, 100, *inputs)
+
+    @pytest.mark.force_parallel_threads(8)
+    @pytest.mark.iterations(4)
+    def test_threadsafe(self, ellipse_model_inputs):
         """
         Test that build_ellipse_model_c is thread-safe by running it in
         multiple threads and checking that the results are consistent.
         """
-        sma, intens, eps, pa, x_center, y_center = _model_arrays(64)
-
-        def fn():
-            return build_ellipse_model_c(100, 100, sma, intens, eps, pa,
-                                         x_center, y_center)
-
-        expected = fn()
-        n_threads = 8
-        n_calls_per_thread = 4
-
-        with ThreadPoolExecutor(max_workers=n_threads) as executor:
-            futures = [executor.submit(fn)
-                       for _ in range(n_threads * n_calls_per_thread)]
-            for future in futures:
-                result = future.result()
-                assert_array_equal(result[0], expected[0])
-                assert_array_equal(result[1], expected[1])
+        inputs, expected = ellipse_model_inputs
+        with fail_on_warning():
+            result = build_ellipse_model_c(100, 100, *inputs)
+        assert_array_equal(result[0], expected[0])
+        assert_array_equal(result[1], expected[1])
 
     @pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf, 1.0e30])
     def test_invalid_center(self, value):
