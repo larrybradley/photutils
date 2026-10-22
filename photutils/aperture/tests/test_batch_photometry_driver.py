@@ -3,8 +3,6 @@
 Tests for the low-level batch Cython aperture photometry driver.
 """
 
-from concurrent.futures import ThreadPoolExecutor
-
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
@@ -26,6 +24,7 @@ from photutils.aperture._batch_photometry import (FLAG_COL_BBOX_CLIPPED,
                                                   batch_aperture_sums)
 from photutils.aperture._batch_stats import batch_aperture_gather
 from photutils.aperture._common import batch_mask_plane
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 N_THREADS = 8
 N_CALLS_PER_THREAD = 4
@@ -61,6 +60,18 @@ _BATCH_SPECS = [
 ]
 
 
+def _mixed_sums(inputs, spec):
+    """
+    Return the batch-driver result for the shared inputs and an aperture
+    shape spec.
+    """
+    data, error, mask, positions = inputs
+    shape_code, params, ext_x, ext_y = spec
+    params = np.array(params, dtype=np.float64)
+    return batch_aperture_sums(data, error, mask, positions, shape_code,
+                               params, ext_x, ext_y, 0.0, 0.0, 1, 5)
+
+
 class TestBatchApertureSums:
     """
     Tests for the batch_aperture_sums Cython driver.
@@ -93,54 +104,65 @@ class TestBatchApertureSums:
         for res_arr, exp_arr in zip(result, expected, strict=True):
             assert_array_equal(res_arr, exp_arr)
 
-    @pytest.mark.parametrize(('shape_code', 'params', 'ext_x', 'ext_y'),
-                             _BATCH_SPECS)
-    @pytest.mark.parametrize('use_exact', [1, 0])
-    def test_threadsafe(self, shape_code, params, ext_x, ext_y, use_exact):
+    @pytest.fixture(name='serial_sums')
+    def fixture_serial_sums(self, shape_code, params, ext_x, ext_y,
+                            use_exact):
+        """
+        Return a function that calls the batch driver with the test
+        inputs and its serial result.
+        """
         data, error, mask, positions = _batch_inputs()
         params = np.array(params, dtype=np.float64)
 
-        def fn():
+        def batch_sums():
             return batch_aperture_sums(data, error, mask, positions,
                                        shape_code, params, ext_x, ext_y,
                                        0.0, 0.0, use_exact, 8)
 
-        expected = fn()
-        with ThreadPoolExecutor(max_workers=N_THREADS) as ex:
-            futures = [ex.submit(fn)
-                       for _ in range(N_THREADS * N_CALLS_PER_THREAD)]
-            for future in futures:
-                result = future.result()
-                for res_arr, exp_arr in zip(result, expected, strict=True):
-                    assert_array_equal(res_arr, exp_arr)
+        return batch_sums, batch_sums()
 
-    def test_mixed_concurrent(self):
+    @pytest.mark.force_parallel_threads(N_THREADS)
+    @pytest.mark.iterations(N_CALLS_PER_THREAD)
+    @pytest.mark.parametrize(('shape_code', 'params', 'ext_x', 'ext_y'),
+                             _BATCH_SPECS)
+    @pytest.mark.parametrize('use_exact', [1, 0])
+    def test_threadsafe(self, serial_sums):
+        batch_sums, expected = serial_sums
+        with fail_on_warning():
+            result = batch_sums()
+        for res_arr, exp_arr in zip(result, expected, strict=True):
+            assert_array_equal(res_arr, exp_arr)
+
+    @pytest.fixture(name='serial_mixed_sums')
+    def fixture_serial_mixed_sums(self):
+        """
+        Return shared batch-driver inputs and the serial results, keyed
+        by shape code.
+        """
+        inputs = _batch_inputs()
+        return inputs, {spec[0]: _mixed_sums(inputs, spec)
+                        for spec in _BATCH_SPECS}
+
+    @pytest.mark.force_parallel_threads(N_THREADS)
+    @pytest.mark.iterations(len(_BATCH_SPECS))
+    def test_mixed_concurrent(self, serial_mixed_sums, thread_index,
+                              iteration_index):
         """
         Run every aperture shape through the batch driver concurrently.
 
-        Mixing shapes within the thread pool surfaces interference between
+        Mixing shapes across the threads surfaces interference between
         calls if any shared mutable state (e.g., a module-level scratch
-        buffer) were introduced into the ``nogil`` source loop.
+        buffer) were introduced into the ``nogil`` source loop. Each
+        thread changes the shape it uses in every iteration.
         """
-        data, error, mask, positions = _batch_inputs()
-
-        def task(spec):
-            shape_code, params, ext_x, ext_y = spec
-            params = np.array(params, dtype=np.float64)
-            return batch_aperture_sums(data, error, mask, positions,
-                                       shape_code, params, ext_x, ext_y,
-                                       0.0, 0.0, 1, 5)
-
-        expected = {spec[0]: task(spec) for spec in _BATCH_SPECS}
-
-        with ThreadPoolExecutor(max_workers=N_THREADS) as ex:
-            futures = {ex.submit(task, spec): spec[0]
-                       for spec in _BATCH_SPECS for _ in range(N_THREADS)}
-            for fut, shape_code in futures.items():
-                result = fut.result()
-                for res_arr, exp_arr in zip(result, expected[shape_code],
-                                            strict=True):
-                    assert_array_equal(res_arr, exp_arr)
+        inputs, expected = serial_mixed_sums
+        index = (thread_index + iteration_index) % len(_BATCH_SPECS)
+        spec = _BATCH_SPECS[index]
+        with fail_on_warning():
+            result = _mixed_sums(inputs, spec)
+        for res_arr, exp_arr in zip(result, expected[spec[0]],
+                                    strict=True):
+            assert_array_equal(res_arr, exp_arr)
 
 
 def test_params_per_source_circle():

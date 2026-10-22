@@ -4,8 +4,6 @@ Tests for the batch Cython aperture photometry driver, which must give
 results identical to the mask-based code path.
 """
 
-from concurrent.futures import ThreadPoolExecutor
-
 import astropy.units as u
 import numpy as np
 import pytest
@@ -18,6 +16,7 @@ from photutils.aperture.pill import PillAnnulus, PillAperture
 from photutils.aperture.polygon import PolygonAperture
 from photutils.aperture.rectangle import (RectangularAnnulus,
                                           RectangularAperture)
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 RNG = np.random.default_rng(0)
 SHAPE = (157, 163)
@@ -388,21 +387,24 @@ class TestThreadSafety:
     concurrently.
     """
 
-    def test_concurrent_photometry(self):
+    @pytest.fixture(name='serial_photometry')
+    def fixture_serial_photometry(self):
+        """
+        Return a shared aperture and its serial photometry result.
+        """
+        aperture = CircularAperture(POSITIONS, r=5.5)
+        return aperture, aperture._photometry(DATA, error=ERROR)
+
+    @pytest.mark.force_parallel_threads(4)
+    @pytest.mark.iterations(2)
+    def test_concurrent_photometry(self, serial_photometry):
         """
         Test that the batch driver releases the GIL and is therefore
         thread-safe by running multiple photometry calls in parallel threads
         and checking that they all give the same results.
         """
-        aperture = CircularAperture(POSITIONS, r=5.5)
-        expected = aperture._photometry(DATA, error=ERROR)
-
-        def run(_):
-            return aperture._photometry(DATA, error=ERROR)
-
-        with ThreadPoolExecutor(max_workers=4) as executor:
-            results = list(executor.map(run, range(8)))
-
-        for result in results:
-            assert_allclose(result.flux, expected.flux, rtol=0, atol=0,
-                            equal_nan=True)
+        aperture, expected = serial_photometry
+        with fail_on_warning():
+            result = aperture._photometry(DATA, error=ERROR)
+        assert_allclose(result.flux, expected.flux, rtol=0, atol=0,
+                        equal_nan=True)
