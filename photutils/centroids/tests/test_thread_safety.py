@@ -25,6 +25,7 @@ from numpy.testing import assert_array_equal
 from photutils.centroids import (centroid_1dg, centroid_2dg, centroid_com,
                                  centroid_quadratic, centroid_sources)
 from photutils.centroids.tests.helpers import make_gaussian_source
+from photutils.utils.tests.thread_test_helpers import fail_on_warning
 
 N_THREADS = 8
 N_CALLS_PER_THREAD = 4
@@ -36,7 +37,7 @@ CENTROID_FUNCS = [centroid_com, centroid_quadratic, centroid_1dg,
 ERROR_FUNCS = (centroid_1dg, centroid_2dg)
 
 
-@pytest.fixture(name='source_data')
+@pytest.fixture(name='source_data', scope='module')
 def fixture_source_data():
     """
     Create a single-source cutout with a mask and an error array.
@@ -48,57 +49,58 @@ def fixture_source_data():
     return data, mask, error
 
 
-def _make_task(func, data, mask, error):
+def _centroid(func, data, mask, error):
     """
-    Return a zero-argument callable that computes the centroid of the
-    data with the given centroid function.
+    Return the centroid of the data computed with the given centroid
+    function.
     """
     kwargs = {'mask': mask}
     if func in ERROR_FUNCS:
         kwargs['error'] = error
-
-    def task():
-        return func(data, **kwargs)
-
-    return task
+    return func(data, **kwargs)
 
 
+@pytest.fixture(name='expected_centroids', scope='module')
+def fixture_expected_centroids(source_data):
+    """
+    Return the serial centroids, keyed by centroid function.
+    """
+    return {func: _centroid(func, *source_data) for func in CENTROID_FUNCS}
+
+
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(N_CALLS_PER_THREAD)
 @pytest.mark.parametrize('centroid_func', CENTROID_FUNCS)
-def test_concurrent_centroid_calls(source_data, centroid_func):
+def test_concurrent_centroid_calls(source_data, expected_centroids,
+                                   centroid_func):
     """
     Test that concurrent calls to each centroid function on shared
     input arrays return results identical to a serial call.
     """
-    task = _make_task(centroid_func, *source_data)
-    expected = task()
-
-    with ThreadPoolExecutor(max_workers=N_THREADS) as executor:
-        futures = [executor.submit(task)
-                   for _ in range(N_THREADS * N_CALLS_PER_THREAD)]
-        for future in futures:
-            assert_array_equal(future.result(), expected)
+    with fail_on_warning():
+        result = _centroid(centroid_func, *source_data)
+    assert_array_equal(result, expected_centroids[centroid_func])
 
 
-def test_mixed_concurrent_centroid_calls(source_data):
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(N_CALLS_PER_THREAD)
+def test_mixed_concurrent_centroid_calls(source_data, expected_centroids,
+                                         thread_index, iteration_index):
     """
-    Test all of the centroid functions running interleaved in one
-    thread pool.
+    Test all of the centroid functions running interleaved in several
+    threads.
 
     Mixing the functions surfaces cross-call interference (e.g., the
     previous warning-capture convergence detection in centroid_2dg could
     suppress another thread's warnings or inject a spurious convergence
-    warning into it).
+    warning into it). Each thread changes the function it calls in
+    every iteration.
     """
-    tasks = {func.__name__: _make_task(func, *source_data)
-             for func in CENTROID_FUNCS}
-    expected = {name: task() for name, task in tasks.items()}
-
-    with ThreadPoolExecutor(max_workers=N_THREADS) as executor:
-        futures = [(name, executor.submit(task))
-                   for name, task in tasks.items()
-                   for _ in range(N_THREADS)]
-        for name, future in futures:
-            assert_array_equal(future.result(), expected[name])
+    index = (thread_index + iteration_index) % len(CENTROID_FUNCS)
+    func = CENTROID_FUNCS[index]
+    with fail_on_warning():
+        result = _centroid(func, *source_data)
+    assert_array_equal(result, expected_centroids[func])
 
 
 def test_concurrent_convergence_warning_isolation():
@@ -145,28 +147,44 @@ def test_concurrent_convergence_warning_isolation():
             assert 'fit may' in future.result()
 
 
-def test_concurrent_centroid_sources():
+CENTROID_SOURCES_XPOS = [25.0, 75.0]
+CENTROID_SOURCES_YPOS = [30.0, 70.0]
+
+
+def _centroid_sources(data, error):
     """
-    Test that concurrent centroid_sources calls on a shared image
-    return results identical to a serial call.
+    Return the centroid_sources result for the two-source image.
     """
-    xpos = [25.0, 75.0]
-    ypos = [30.0, 70.0]
+    return centroid_sources(data, CENTROID_SOURCES_XPOS,
+                            CENTROID_SOURCES_YPOS, box_size=21,
+                            centroid_func=centroid_2dg, error=error)
+
+
+@pytest.fixture(name='centroid_sources_inputs')
+def fixture_centroid_sources_inputs():
+    """
+    Return a two-source image, its error array, and the serial
+    centroid_sources result.
+    """
+    xpos = CENTROID_SOURCES_XPOS
+    ypos = CENTROID_SOURCES_YPOS
     data = (make_gaussian_source((100, 100), 10.0, xpos[0], ypos[0],
                                  4.0, 4.0, 0)
             + make_gaussian_source((100, 100), 10.0, xpos[1], ypos[1],
                                    4.0, 4.0, 0))
     error = np.ones(data.shape)
+    return data, error, _centroid_sources(data, error)
 
-    def task():
-        return centroid_sources(data, xpos, ypos, box_size=21,
-                                centroid_func=centroid_2dg, error=error)
 
-    expected = task()
-    with ThreadPoolExecutor(max_workers=N_THREADS) as executor:
-        futures = [executor.submit(task)
-                   for _ in range(N_THREADS * N_CALLS_PER_THREAD)]
-        for future in futures:
-            xcen, ycen = future.result()
-            assert_array_equal(xcen, expected[0])
-            assert_array_equal(ycen, expected[1])
+@pytest.mark.force_parallel_threads(N_THREADS)
+@pytest.mark.iterations(N_CALLS_PER_THREAD)
+def test_concurrent_centroid_sources(centroid_sources_inputs):
+    """
+    Test that concurrent centroid_sources calls on a shared image
+    return results identical to a serial call.
+    """
+    data, error, expected = centroid_sources_inputs
+    with fail_on_warning():
+        xcen, ycen = _centroid_sources(data, error)
+    assert_array_equal(xcen, expected[0])
+    assert_array_equal(ycen, expected[1])
