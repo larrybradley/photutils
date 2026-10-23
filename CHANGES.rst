@@ -121,6 +121,10 @@ New Features
     returns a model for PSF photometry on a cutout of an image or on
     a detector subarray. [#2567]
 
+  - The results tables of ``PSFPhotometry`` and
+    ``IterativePSFPhotometry`` now have an ``xy_cov`` column with the
+    covariance of the fitted x and y positions. [#2531]
+
 - ``photutils.segmentation``
 
   - Added a ``segment_flux_area`` property to ``SourceCatalog``, the
