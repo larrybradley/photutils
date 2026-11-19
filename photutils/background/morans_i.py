@@ -6,15 +6,18 @@ autocorrelation statistic.
 
 import math
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from itertools import pairwise
 from numbers import Real
 
 import numpy as np
 from astropy.nddata import NDData
 from astropy.units import Quantity
 from astropy.utils.exceptions import AstropyUserWarning
-from scipy.ndimage import label, uniform_filter1d
 
+from photutils.background._morans_i import (fill_holes, flag_sources,
+                                            morans_i_rows, opening)
 from photutils.utils._misc import split_masked_array
 
 __all__ = ['make_morans_i_map', 'make_morans_i_mask']
@@ -29,14 +32,20 @@ _N_SAMPLES = 1_000_000
 # used to estimate image statistics
 _MIN_SAMPLES = 1000
 
-# Patches whose variance is below this fraction of the sum of their
-# mean squared value and the mean squared value of the image are
-# treated as constant. This rejects the rounding residuals of the patch
-# sums in regions of constant data. The image term is needed where the
-# constant is equal or close to the value subtracted from the data,
-# because the mean squared value of the patch is then itself only a
-# rounding residual.
-_VARIANCE_FLOOR = 1.0e-10
+# The standard deviation of the statistic for uncorrelated noise is
+# about 0.5 / patch_size. Noise that is strongly correlated between
+# adjacent pixels increases it by up to about a factor of 2. A larger
+# ratio than this means that the background could not be measured.
+_MAX_STD_RATIO = 4.0
+
+# If filling the holes in the flagged regions leaves fewer than this
+# fraction of the pixels with a value of the statistic unflagged, the
+# flagged regions enclose nearly all of the image
+_MIN_UNFLAGGED_FRACTION = 0.01
+
+# The ratio of the standard deviation to the median absolute deviation
+# of a Gaussian distribution
+_MAD_TO_STD = 1.482602218505602
 
 # The mean squared value of the image is limited to this multiple of
 # its robust variance. A few extreme unmasked values (e.g., hot pixels)
@@ -57,31 +66,8 @@ _MAX_ABS_RATIO = 1.0e6
 # that is larger than the sums of those weights.
 _MAX_WEIGHT_RATIO = 1.0e6
 
-# The standard deviation of the statistic for uncorrelated noise is
-# about 0.5 / patch_size. Noise that is strongly correlated between
-# adjacent pixels increases it by up to about a factor of 2. A larger
-# ratio than this means that the background could not be measured.
-_MAX_STD_RATIO = 4.0
 
-# If filling the holes in the flagged regions leaves fewer than this
-# fraction of the pixels with a value of the statistic unflagged, the
-# flagged regions enclose nearly all of the image
-_MIN_UNFLAGGED_FRACTION = 0.01
-
-# The ratio of the standard deviation to the median absolute deviation
-# of a Gaussian distribution
-_MAD_TO_STD = 1.482602218505602
-
-# The minimum image width for which the running sum over whole rows is
-# faster than filtering along the columns
-_MIN_ROW_SUM_WIDTH = 256
-
-# The approximate number of pixels in each strip of rows used to
-# calculate the Moran's I map
-_STRIP_PIXELS = 2**20
-
-
-def _sample_valid(array, valid):
+def _sample_valid(array, valid_func):
     """
     Return a sample of the valid values of a 2D array.
 
@@ -97,8 +83,10 @@ def _sample_valid(array, valid):
     array : 2D `~numpy.ndarray`
         The array.
 
-    valid : 2D bool `~numpy.ndarray`
-        The valid pixels of ``array``.
+    valid_func : callable
+        A function that takes the stride of the grid along both axes
+        and returns the valid pixels of ``array[::stride, ::stride]``
+        as a bool array.
 
     Returns
     -------
@@ -109,9 +97,9 @@ def _sample_valid(array, valid):
         there are fewer. It is empty only if there are no valid values.
     """
     step = max(1, math.ceil(math.sqrt(array.size / _N_SAMPLES)))
-    sample = array[::step, ::step][valid[::step, ::step]]
+    sample = array[::step, ::step][valid_func(step)]
     if sample.size < _MIN_SAMPLES and step > 1:
-        sample = array[valid]
+        sample = array[valid_func(1)]
         sample = sample[::max(1, math.ceil(sample.size / _N_SAMPLES))]
     return sample
 
@@ -120,7 +108,6 @@ def _as_real_array(array, name):
     """
     Return the input as an array with a real numeric dtype.
 
-    Real numeric dtypes are kept, so that a large image is not copied.
     Object arrays are converted to float64.
 
     Parameters
@@ -149,6 +136,83 @@ def _as_real_array(array, name):
         msg = f'{name} must have a real numeric dtype'
         raise ValueError(msg)
     return array
+
+
+def _valid_pixels(data, mask, weights, stride):
+    """
+    Return the valid pixels of a regularly spaced grid of pixels.
+
+    Parameters
+    ----------
+    data : 2D `~numpy.ndarray`
+        The image.
+
+    mask : 2D `~numpy.ndarray` or `None`
+        The mask, where nonzero values indicate excluded pixels.
+
+    weights : 2D `~numpy.ndarray` or `None`
+        The pixel weights.
+
+    stride : int
+        The stride of the grid along both axes.
+
+    Returns
+    -------
+    valid : 2D bool `~numpy.ndarray`
+        The valid pixels of ``data[::stride, ::stride]``. They have a
+        finite value, are not masked, and have a finite and positive
+        weight.
+    """
+    grid = (slice(None, None, stride), slice(None, None, stride))
+    valid = np.isfinite(data[grid])
+    if mask is not None:
+        valid &= mask[grid] == 0
+    if weights is not None:
+        valid &= _positive_pixels(weights, stride)
+    return valid
+
+
+def _finite_pixels(array, stride):
+    """
+    Return the finite pixels of a regularly spaced grid of pixels.
+
+    Parameters
+    ----------
+    array : 2D `~numpy.ndarray`
+        The array.
+
+    stride : int
+        The stride of the grid along both axes.
+
+    Returns
+    -------
+    finite : 2D bool `~numpy.ndarray`
+        The finite pixels of ``array[::stride, ::stride]``.
+    """
+    return np.isfinite(array[::stride, ::stride])
+
+
+def _positive_pixels(array, stride):
+    """
+    Return the finite and positive pixels of a regularly spaced grid
+    of pixels.
+
+    Parameters
+    ----------
+    array : 2D `~numpy.ndarray`
+        The array.
+
+    stride : int
+        The stride of the grid along both axes.
+
+    Returns
+    -------
+    positive : 2D bool `~numpy.ndarray`
+        The finite and positive pixels of ``array[::stride,
+        ::stride]``.
+    """
+    grid = array[::stride, ::stride]
+    return np.isfinite(grid) & (grid > 0)
 
 
 def _image_scales(values):
@@ -187,218 +251,56 @@ def _image_scales(values):
     return min(mean_sq, _MAX_MEAN_SQ_RATIO * robust_std**2), max_abs
 
 
-def _box_sum(array, size):
+def _validate_n_threads(n_threads):
     """
-    Return the sum of a 2D array in a square box centered on each
-    pixel, with zeros outside of the array.
-    """
-    if array.shape[1] >= _MIN_ROW_SUM_WIDTH:
-        array = _row_sum(array, size)
-    else:
-        array = uniform_filter1d(array, size, axis=0, mode='constant')
-        array *= size
-    uniform_filter1d(array, size, axis=1, mode='constant', output=array)
-    array *= size
-    return array
-
-
-def _row_sum(array, size):
-    """
-    Return the sum of the ``size`` rows centered on each row of a 2D
-    array, with zeros outside of the array.
-
-    The running sum adds and subtracts whole rows, which is much faster
-    than filtering along the columns of a wide C-contiguous array.
-    """
-    half = size // 2
-    n_rows = array.shape[0]
-    result = np.empty_like(array)
-    running = array[:half + 1].sum(axis=0)
-    result[0] = running
-    for row in range(1, n_rows):
-        if row + half < n_rows:
-            running += array[row + half]
-        if row > half:
-            running -= array[row - half - 1]
-        result[row] = running
-    return result
-
-
-def _neighbor_sum(array):
-    """
-    Return the sum of the eight nearest neighbors of each pixel, with
-    zeros outside of the array.
-
-    The center pixel is left out of the sum instead of being subtracted
-    from it, so the sum of nonnegative values is exactly zero only if
-    all of the neighbors are zero. The sums of three adjacent pixels in
-    each row are shared by the rows above and below.
-    """
-    padded = np.pad(array, 1)
-    row_sums = padded[:, :-2] + padded[:, 1:-1]
-    row_sums += padded[:, 2:]
-    result = row_sums[:-2] + row_sums[2:]
-    result += padded[1:-1, :-2]
-    result += padded[1:-1, 2:]
-    return result
-
-
-def _morans_i_strip(data, valid, weights, *, pedestal, max_abs,
-                    typical_weight, image_mean_sq, patch_size,
-                    count_dtype=None):
-    """
-    Calculate the Moran's I map of a strip of rows.
+    Validate the number of threads.
 
     Parameters
     ----------
-    data : 2D `~numpy.ndarray`
-        The strip of the image, with any real numeric dtype.
-
-    valid : 2D bool `~numpy.ndarray`
-        The valid pixels of the strip.
-
-    weights : 2D `~numpy.ndarray` or `None`
-        The weights of the strip, with any real numeric dtype, or
-        `None` for equal weights.
-
-    pedestal : float
-        The value subtracted from the data.
-
-    max_abs : float
-        The largest absolute value that is kept in the data after
-        ``pedestal`` is subtracted. Larger values are limited to it.
-
-    typical_weight : float
-        The typical weight of the valid pixels. The weights are limited
-        to within a factor of ``_MAX_WEIGHT_RATIO`` of it. It is not
-        used if ``weights`` is `None`.
-
-    image_mean_sq : float
-        The mean squared value of the whole image after ``pedestal`` is
-        subtracted.
-
-    patch_size : int
-        The side length in pixels of the square patch.
-
-    count_dtype : `~numpy.dtype` or `None`, optional
-        The dtype of the returned ``count``. If `None`, ``count`` is
-        not returned.
+    n_threads : int
+        The number of threads.
 
     Returns
     -------
-    result : 2D `~numpy.ndarray`
-        The float64 Moran's I map of the strip. The rows near the
-        edges of the strip are incorrect unless they are also edges of
-        the image.
+    n_threads : int
+        The number of threads as a Python `int`.
 
-    count : 2D `~numpy.ndarray` or `None`
-        The number of usable pixels in the patch of each pixel. The
-        same rows as those of ``result`` are incorrect. `None` if
-        ``count_dtype`` is `None`.
+    Raises
+    ------
+    ValueError
+        If ``n_threads`` is not a positive integer.
     """
-    if data.dtype not in (np.float32, np.float64):
-        data = data.astype(float)
-    if weights is None:
-        wts = valid.astype(float)
-    else:
-        wts = np.clip(weights, typical_weight / _MAX_WEIGHT_RATIO,
-                      typical_weight * _MAX_WEIGHT_RATIO, dtype=float)
-        wts[~valid] = 0.0
-    values = np.zeros(data.shape)
-    values[valid] = data[valid] - pedestal
-    np.clip(values, -max_abs, max_abs, out=values)
-
-    if weights is not None and math.isfinite(max_abs):
-        # The patch sums include the product of the weight and the
-        # squared value. The weights of the extreme values are limited
-        # so that this product is not larger than that of the largest
-        # value that is kept with the typical weight. Only the values
-        # above this limit can have a larger product.
-        extreme = np.abs(values) > max_abs / math.sqrt(_MAX_WEIGHT_RATIO)
-        if np.any(extreme):
-            max_wts = typical_weight * (max_abs / values[extreme])**2
-            wts[extreme] = np.minimum(wts[extreme], max_wts)
-
-    # The weighted mean of the valid pixels among the eight nearest
-    # neighbors
-    neighbor_wts = _neighbor_sum(wts)
-    usable = valid & (neighbor_wts > 0)
-    wtd_values = wts * values
-    with np.errstate(invalid='ignore', divide='ignore'):
-        neighbors = _neighbor_sum(wtd_values) / neighbor_wts
-    del neighbor_wts
-
-    # Only the usable pixels contribute to the patch sums. The arrays
-    # are modified in place and deleted as soon as they are no longer
-    # needed to limit the memory use.
-    not_usable = ~usable
-    neighbors[not_usable] = 0.0
-    wts[not_usable] = 0.0
-    wtd_values[not_usable] = 0.0
-    del not_usable
-    wtd_sq_values = np.multiply(values, wtd_values, out=values)
-    del values
-
-    patch_sum = partial(_box_sum, size=patch_size)
-    min_count = _MIN_PATCH_FRACTION * patch_size**2
-    sum_wts = patch_sum(wts)
-    # Without input weights, the weights are 1 for the usable pixels
-    # and 0 otherwise, so their patch sum is the number of usable pixels
-    count = sum_wts if weights is None else patch_sum(usable.astype(float))
-    count = np.rint(count)
-    good = usable & (count >= min_count)
-    count = None if count_dtype is None else count.astype(count_dtype)
-    del usable
-
-    with np.errstate(invalid='ignore', divide='ignore'):
-        mean = patch_sum(wtd_values)
-        mean /= sum_wts
-        mean_sq = patch_sum(wtd_sq_values)
-        del wtd_sq_values
-        mean_sq /= sum_wts
-        var = mean_sq - mean**2
-        mean_sq += image_mean_sq
-        mean_sq *= _VARIANCE_FLOOR
-        good &= var > mean_sq
-        del mean_sq
-
-        result = patch_sum(wtd_values * neighbors)
-        del wtd_values
-        result /= sum_wts
-        mean_neighbors = patch_sum(wts * neighbors)
-        del wts, neighbors
-        mean_neighbors /= sum_wts
-        mean_neighbors *= mean
-        result -= mean_neighbors
-        result /= var
-
-    result[~good] = np.nan
-    return result, count
+    if (isinstance(n_threads, bool)
+            or not isinstance(n_threads, (int, np.integer))
+            or n_threads < 1):
+        msg = 'n_threads must be a positive integer'
+        raise ValueError(msg)
+    return int(n_threads)
 
 
-def _make_map(data, *, patch_size, mask, weights, with_count=False):
+def _make_map(data, *, patch_size, mask, weights, n_threads,
+              with_fraction=False):
     """
-    Calculate the Moran's I map and, optionally, the number of usable
-    pixels in the patch of each pixel.
+    Calculate the Moran's I map and, optionally, the usable fraction of
+    the patch of each pixel.
 
     Parameters
     ----------
-    data, patch_size, mask, weights
+    data, patch_size, mask, weights, n_threads
         See `make_morans_i_map`.
 
-    with_count : bool, optional
-        Whether to also return the number of usable pixels in each
-        patch.
+    with_fraction : bool, optional
+        Whether to also return the usable fraction of each patch.
 
     Returns
     -------
     result : 2D float32 `~numpy.ndarray`
         The Moran's I map.
 
-    count : 2D `~numpy.ndarray` or `None`
-        The number of usable pixels in the patch of each pixel, with
-        the smallest unsigned integer dtype that holds the number of
-        pixels in a full patch. `None` if ``with_count`` is `False`.
+    fraction : 2D uint16 `~numpy.ndarray` or `None`
+        The fraction of the pixels in the patch of each pixel that are
+        usable, in units of 1/65535. `None` if ``with_fraction`` is
+        `False`.
     """
     if isinstance(data, NDData):
         if data.mask is not None:
@@ -417,19 +319,24 @@ def _make_map(data, *, patch_size, mask, weights, with_count=False):
         msg = 'data must be a 2D array'
         raise ValueError(msg)
 
+    # The kernel reads C-contiguous float32 or float64 values in the
+    # native byte order. Other data are copied to the narrower of the
+    # two types that holds all of their values.
+    max_itemsize = 4 if data.dtype.kind == 'f' else 2
+    dtype = np.float32 if data.dtype.itemsize <= max_itemsize else np.float64
+    data = np.ascontiguousarray(data, dtype=dtype)
+
     if (isinstance(patch_size, bool)
             or not isinstance(patch_size, (int, np.integer))
             or patch_size <= 3 or patch_size % 2 == 0):
         msg = 'patch_size must be an odd integer larger than 3'
         raise ValueError(msg)
 
-    valid = np.isfinite(data)
     if mask is not None:
         mask = np.asarray(mask, dtype=bool)
         if mask.shape != data.shape:
             msg = 'mask must have the same shape as data'
             raise ValueError(msg)
-        valid &= ~mask
 
     typical_weight = 1.0
     if weights is not None:
@@ -438,32 +345,44 @@ def _make_map(data, *, patch_size, mask, weights, with_count=False):
         if weights.shape != data.shape:
             msg = 'weights must have the same shape as data'
             raise ValueError(msg)
-        with np.errstate(invalid='ignore'):
-            valid &= np.isfinite(weights) & (weights > 0)
         if weights_mask is not None:
-            valid &= ~weights_mask
+            mask = weights_mask if mask is None else mask | weights_mask
 
         # The weights of the excluded pixels are not used, so they can
         # have any value (e.g., a placeholder value) and must not
         # change the typical weight
-        sample = _sample_valid(weights, valid)
+        sample = _sample_valid(weights,
+                               partial(_valid_pixels, data, mask, weights))
         if sample.size > 0:
             typical_weight = float(np.median(sample))
 
-    result = np.empty(data.shape, dtype=np.float32)
-    count = None
-    count_dtype = None
-    if with_count:
-        count_dtype = np.min_scalar_type(patch_size**2)
-        count = np.empty(data.shape, dtype=count_dtype)
-    if data.size == 0:
-        return result, count
+        # The kernel reads the weights with the data type of the data.
+        # Wider weights can be outside of the range of float32 values
+        # (e.g., the inverse variances of data in small flux units),
+        # so they are divided by the typical weight when they are
+        # converted. The statistic does not depend on the scale of the
+        # weights.
+        if (data.dtype == np.float32 and weights.dtype.kind == 'f'
+                and weights.dtype.itemsize > data.dtype.itemsize):
+            scaled_weights = np.empty(weights.shape, dtype=np.float32)
+            np.divide(weights, typical_weight, out=scaled_weights)
+            weights = scaled_weights
+            typical_weight = 1.0
+        else:
+            weights = np.ascontiguousarray(weights, dtype=data.dtype)
+
+    if mask is not None:
+        mask = np.ascontiguousarray(mask).view(np.uint8)
+
+    n_threads = _validate_n_threads(n_threads)
 
     # Subtract an approximate background level to limit the rounding
-    # error of the box sums. The statistic does not depend on it. The
-    # mean squared value of the image sets the scale of that rounding
-    # error.
-    sample = _sample_valid(data, valid).astype(float)
+    # error of the running sums. The statistic does not depend on it.
+    # The mean squared value of the image sets the scale of that
+    # rounding error.
+    sample = _sample_valid(
+        data, lambda stride: _valid_pixels(data, mask, weights, stride))
+    sample = sample.astype(float)
     pedestal = 0.0
     image_mean_sq = 0.0
     max_abs = math.inf
@@ -471,31 +390,34 @@ def _make_map(data, *, patch_size, mask, weights, with_count=False):
         pedestal = float(np.median(sample))
         image_mean_sq, max_abs = _image_scales(sample - pedestal)
 
-    # The statistic of each pixel depends only on the pixels within
-    # this many rows of it, so the map is calculated in strips of rows
-    # that overlap by this many rows on each side. The strips limit the
-    # memory used by the intermediate arrays, including the float64
-    # copies of data and weights with other dtypes.
-    overlap = patch_size // 2 + 1
-    n_rows, n_cols = data.shape
-    strip_rows = max(overlap, _STRIP_PIXELS // n_cols)
-    for start in range(0, n_rows, strip_rows):
-        stop = min(start + strip_rows, n_rows)
-        lower = max(start - overlap, 0)
-        rows = slice(lower, min(stop + overlap, n_rows))
-        strip_weights = None if weights is None else weights[rows]
-        strip, strip_count = _morans_i_strip(
-            data[rows], valid[rows], strip_weights, pedestal=pedestal,
-            max_abs=max_abs, typical_weight=typical_weight,
-            image_mean_sq=image_mean_sq, patch_size=patch_size,
-            count_dtype=count_dtype)
-        result[start:stop] = strip[start - lower:stop - lower]
-        if with_count:
-            count[start:stop] = strip_count[start - lower:stop - lower]
-    return result, count
+    result = np.empty(data.shape, dtype=np.float32)
+    fraction = None
+    if with_fraction:
+        fraction = np.empty(data.shape, dtype=np.uint16)
+    calc_rows = partial(morans_i_rows, data, mask, weights, result, fraction,
+                        pedestal=pedestal, max_abs=max_abs,
+                        typical_weight=typical_weight,
+                        max_weight_ratio=_MAX_WEIGHT_RATIO,
+                        image_mean_sq=image_mean_sq, patch_size=patch_size,
+                        min_count=_MIN_PATCH_FRACTION * patch_size**2)
+
+    ny = data.shape[0]
+    n_chunks = max(1, min(n_threads, ny))
+    if n_chunks == 1:
+        calc_rows(row_start=0, row_stop=ny)
+        return result, fraction
+
+    # Each thread writes a separate band of rows of the results.
+    edges = np.linspace(0, ny, n_chunks + 1).astype(int)
+    with ThreadPoolExecutor(max_workers=n_chunks) as executor:
+        list(executor.map(
+            lambda rows: calc_rows(row_start=rows[0], row_stop=rows[1]),
+            pairwise(edges)))
+    return result, fraction
 
 
-def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None):
+def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None,
+                      n_threads=1):
     """
     Calculate a map of the Moran's I spatial autocorrelation statistic.
 
@@ -541,8 +463,18 @@ def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None):
         statistic does not change if the weights are multiplied by a
         positive constant. Weights that differ from the median weight
         by more than a factor of ``1e6`` are limited to that factor,
-        which limits the rounding error of the patch sums. If `None`,
-        all of the pixels have the same weight.
+        which limits the rounding error of the patch sums. The weights
+        are used with the precision of float32 values if the data are
+        processed as float32 values (see Notes) and with the precision
+        of float64 values otherwise. If `None`, all of the pixels have
+        the same weight.
+
+    n_threads : int, optional
+        The number of threads to use. The image rows are divided into
+        ``n_threads`` bands that are processed concurrently. The
+        results agree with the single-threaded results to within
+        floating-point rounding. It must be a positive integer. The
+        default is 1 (no multithreading).
 
     Returns
     -------
@@ -592,6 +524,16 @@ def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None):
     Neither do regions whose values differ from the median of the image
     by more than about ``1e5`` times their standard deviation.
 
+    The image is processed in a single pass using running sums, so
+    the run time is independent of ``patch_size``. The working memory
+    of each thread is about 24 bytes for each row of the patch and
+    column of the image, which is small compared to the image unless
+    the patch is large. The data are processed as float32 values if
+    their data type is float32, float16, or a boolean or integer type
+    with at most 16 bits, and as float64 values otherwise. Data that
+    are not a C-contiguous array of float32 or float64 values in the
+    native byte order are copied.
+
     Noise that is correlated between adjacent pixels (e.g., in
     resampled or drizzled images) has a positive Moran's I even without
     sources. The statistic should then be compared to its typical value
@@ -612,7 +554,7 @@ def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None):
     -0.01
     """
     return _make_map(data, patch_size=patch_size, mask=mask,
-                     weights=weights)[0]
+                     weights=weights, n_threads=n_threads)[0]
 
 
 def _sorted_median(values, start, stop):
@@ -694,47 +636,32 @@ def _lower_std(values, center):
     return _MAD_TO_STD * (center - _sorted_median(values, 0, stop))
 
 
-def _calc_threshold(stat, has_stat, *, n_sigma, percent, patch_size,
-                    count=None):
+def _calc_thresholds(sample, fraction_sample, *, n_sigma, patch_size):
     """
-    Calculate the Moran's I threshold above which pixels are sources.
+    Calculate the Moran's I thresholds above which pixels are sources.
 
     Parameters
     ----------
-    stat : 2D `~numpy.ndarray`
-        The Moran's I map.
+    sample : 1D `~numpy.ndarray`
+        A sample of the finite values of the Moran's I map. Must not
+        be empty.
 
-    has_stat : 2D bool `~numpy.ndarray`
-        The pixels with a finite value of ``stat``.
+    fraction_sample : 1D uint16 `~numpy.ndarray`
+        The usable fractions of the patches of the pixels of
+        ``sample``, in units of 1/65535.
 
     n_sigma : float
         The number of standard deviations above the background value.
 
-    percent : float or `None`
-        The percentage of the pixels with a finite value of ``stat`` to
-        flag. If not `None`, it is used instead of ``n_sigma``.
-
     patch_size : int
-        The side length in pixels of the patch used for ``stat``.
-
-    count : 2D `~numpy.ndarray` or `None`, optional
-        The number of usable pixels in the patch of each pixel. It is
-        required if ``percent`` is `None` and is not used otherwise.
+        The side length in pixels of the patch used for the map.
 
     Returns
     -------
-    threshold : float, 2D float32 `~numpy.ndarray`, or `None`
-        The threshold. It is a single value if ``percent`` is not
-        `None` and the threshold of each pixel otherwise. `None` if
-        ``stat`` has no finite values.
+    thresholds : 1D float32 `~numpy.ndarray`
+        The threshold for each of the 65536 possible values of the
+        usable fraction of a patch.
     """
-    sample = _sample_valid(stat, has_stat)
-    if sample.size == 0:
-        return None
-
-    if percent is not None:
-        return float(np.percentile(sample, 100.0 - percent))
-
     # Sources only increase the statistic, so the background values
     # form the lowest peak of its distribution. The median is a source
     # value if most of the patches contain sources, but the values
@@ -774,97 +701,18 @@ def _calc_threshold(stat, has_stat, *, n_sigma, percent, patch_size,
     # for each pixel to the number of usable pixels in its patch. The
     # patches that are truncated at the image edges or that contain
     # excluded pixels have a noisier statistic and otherwise give more
-    # false detections. The count is zero only where the statistic is
-    # undefined.
-    typical_count = float(np.median(_sample_valid(count, has_stat)))
+    # false detections. The usable fraction is zero only where the
+    # statistic is undefined.
+    typical = float(np.median(fraction_sample))
+    fractions = np.arange(np.iinfo(fraction_sample.dtype).max + 1)
     with np.errstate(divide='ignore'):
-        threshold = np.divide(typical_count, count, dtype=np.float32)
-    np.sqrt(threshold, out=threshold)
-    threshold *= n_sigma * std
-    threshold += center
-    return threshold
-
-
-def _diamond_morphology(mask, radius, *, erode):
-    """
-    Erode or dilate a 2D boolean mask with a diamond of the given
-    radius.
-
-    The result is the same as ``radius`` iterations of
-    `scipy.ndimage.binary_erosion` (with ``border_value=1``) or
-    `scipy.ndimage.binary_dilation` with their default 3x3 cross
-    structuring element. The diamond is made of the horizontal segments
-    of half-width ``radius - abs(offset)`` at each row offset, and the
-    segments are grown one pixel at a time, which is much faster than
-    the iterations.
-
-    Parameters
-    ----------
-    mask : 2D bool `~numpy.ndarray`
-        The input mask.
-
-    radius : int
-        The radius of the diamond.
-
-    erode : bool
-        If `True`, erode the mask, treating the pixels outside of the
-        array as `True`. If `False`, dilate it, treating those pixels as
-        `False`.
-
-    Returns
-    -------
-    result : 2D bool `~numpy.ndarray`
-        The eroded or dilated mask.
-    """
-    n_rows, n_cols = mask.shape
-    func = np.logical_and if erode else np.logical_or
-    segments = np.pad(mask, radius, constant_values=erode)
-    cols = slice(radius, radius + n_cols)
-    result = None
-    for half_width in range(radius + 1):
-        if half_width > 0:
-            grown = segments.copy()
-            func(grown[:, 1:], segments[:, :-1], out=grown[:, 1:])
-            func(grown[:, :-1], segments[:, 1:], out=grown[:, :-1])
-            segments = grown
-
-        # Combine the segments in the rows at this offset above and
-        # below each row. The two rows are the same row for an offset
-        # of zero.
-        offset = radius - half_width
-        starts = [radius - offset]
-        if offset > 0:
-            starts.append(radius + offset)
-        for start in starts:
-            rows = segments[start:start + n_rows, cols]
-            if result is None:
-                result = rows.copy()
-            else:
-                func(result, rows, out=result)
-    return result
-
-
-def _fill_holes(mask):
-    """
-    Fill the holes in a 2D boolean mask.
-
-    The holes are the connected regions of `False` values that do not
-    touch the edges of the array, with the same connectivity as
-    `scipy.ndimage.binary_fill_holes`. Labeling the regions is much
-    faster than the iterative dilation of that function.
-    """
-    labels, n_labels = label(~mask)
-    keep = np.zeros(n_labels + 1, dtype=bool)
-    for edge in (labels[0], labels[-1], labels[:, 0], labels[:, -1]):
-        keep[edge] = True
-
-    # The True values of the input mask have the label 0
-    keep[0] = False
-    return ~keep[labels]
+        thresholds = center + n_sigma * std * np.sqrt(typical / fractions)
+    return thresholds.astype(np.float32)
 
 
 def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
-                       mask=None, weights=None, opening_iterations=None):
+                       mask=None, weights=None, opening_iterations=None,
+                       n_threads=1):
     """
     Make a source mask using the Moran's I spatial autocorrelation
     statistic.
@@ -968,6 +816,11 @@ def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
         the patch gives their regions. Larger values remove compact
         sources. Set to 0 to skip this step.
 
+    n_threads : int, optional
+        The number of threads used to calculate the statistic (see
+        `make_morans_i_map`). It must be a positive integer. The default
+        is 1 (no multithreading).
+
     Returns
     -------
     source_mask : 2D bool `~numpy.ndarray`
@@ -1027,14 +880,12 @@ def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
         msg = 'opening_iterations must be a nonnegative integer'
         raise ValueError(msg)
 
-    stat, count = _make_map(data, patch_size=patch_size, mask=mask,
-                            weights=weights, with_count=percent is None)
-    has_stat = np.isfinite(stat)
-    threshold = _calc_threshold(stat, has_stat, n_sigma=n_sigma,
-                                percent=percent, patch_size=patch_size,
-                                count=count)
-    del count
-    if threshold is None:
+    stat, fraction = _make_map(data, patch_size=patch_size, mask=mask,
+                               weights=weights, n_threads=n_threads,
+                               with_fraction=percent is None)
+    has_stat = partial(_finite_pixels, stat)
+    sample = _sample_valid(stat, has_stat)
+    if sample.size == 0:
         if stat.size > 0:
             msg = ("None of the pixels has a value of the Moran's I "
                    'statistic, so no pixels were flagged as sources. The '
@@ -1046,31 +897,31 @@ def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
     if opening_iterations is None:
         opening_iterations = patch_size // 2 - 2
 
-    flagged = stat > threshold
-    del threshold
-    source_mask = _fill_holes(flagged)
+    if percent is None:
+        thresholds = _calc_thresholds(
+            sample, _sample_valid(fraction, has_stat), n_sigma=n_sigma,
+            patch_size=patch_size)
+        source_mask = np.empty(stat.shape, dtype=bool)
+        flag_sources(stat, fraction, thresholds, source_mask.view(np.uint8))
+        del fraction
+    else:
+        source_mask = stat > float(np.percentile(sample, 100.0 - percent))
+    del sample
+    excluded = np.isnan(stat).view(np.uint8)
+    del stat
+    work = source_mask.view(np.uint8)
+    n_flagged = np.count_nonzero(work)
+    fill_holes(work)
     max_flagged = ((1.0 - _MIN_UNFLAGGED_FRACTION)
-                   * np.count_nonzero(has_stat))
-    if (np.count_nonzero(flagged) <= max_flagged
-            < np.count_nonzero(source_mask & has_stat)):
+                   * (excluded.size - np.count_nonzero(excluded)))
+    if n_flagged <= max_flagged < np.count_nonzero(work > excluded):
         msg = ('Filling the holes in the flagged regions flagged nearly '
                'all of the image. The edges of a blank region that is '
                'filled with a constant value (e.g., zeros) were probably '
                'flagged, and they enclose the rest of the image. Exclude '
                'such regions with the mask keyword.')
         warnings.warn(msg, AstropyUserWarning, stacklevel=2)
-    del flagged
 
     if opening_iterations > 0:
-        # Pixels outside of the image and pixels without a value of the
-        # statistic (e.g., masked regions) are taken as flagged for the
-        # erosion, so that the regions of sources next to them are not
-        # eroded from those sides. Those pixels are then removed again,
-        # and the result is limited to the flagged pixels.
-        excluded = ~has_stat
-        eroded = _diamond_morphology(source_mask | excluded,
-                                     opening_iterations, erode=True)
-        eroded &= ~excluded
-        source_mask &= _diamond_morphology(eroded, opening_iterations,
-                                           erode=False)
+        opening(work, excluded, opening_iterations)
     return source_mask
