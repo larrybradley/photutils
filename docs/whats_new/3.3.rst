@@ -25,6 +25,16 @@ code in a single pass over the image with a run time that is independent
 of the patch size, and it can use multiple threads with the new
 ``n_threads`` keyword.
 
+Each source is masked in a region with the shape of the patch used to
+calculate the statistic. The default square patch therefore gives
+square masked regions. The ``patch_shape='disk'`` keyword uses a nearly
+round patch with the same area instead, which gives nearly round masked
+regions for sources of all brightnesses::
+
+    >>> mask = make_morans_i_mask(data, patch_shape='disk')
+
+See :ref:`morans_i_mask` for more details.
+
 
 Dependency Version Updates
 ==========================
