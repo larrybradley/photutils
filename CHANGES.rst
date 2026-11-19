@@ -7,6 +7,13 @@ General
 New Features
 ^^^^^^^^^^^^
 
+- ``photutils.background``
+
+  - Added a ``patch_shape`` keyword to ``make_morans_i_mask`` and
+    ``make_morans_i_map``. The ``patch_shape='disk'`` option uses a
+    nearly round patch, which gives nearly round masked regions instead
+    of square ones. [#XXXX]
+
 Bug Fixes
 ^^^^^^^^^
 
