@@ -10,7 +10,7 @@ from astropy.nddata import NDData
 from astropy.utils.exceptions import AstropyUserWarning
 from numpy.testing import assert_allclose, assert_equal
 from scipy.ndimage import (binary_dilation, binary_erosion, binary_fill_holes,
-                           uniform_filter)
+                           correlate, label, uniform_filter)
 
 from photutils.background import make_morans_i_map, make_morans_i_mask
 from photutils.datasets import make_100gaussians_image
@@ -29,7 +29,18 @@ def _slow_box_sum(array, size):
     return result
 
 
-def _reference_morans_i(data, patch_size, *, mask=None, weights=None):
+def _disk_footprint(patch_size):
+    """
+    Return the digital disk with the area of a square patch.
+    """
+    radius = patch_size / np.sqrt(np.pi)
+    half = int(radius)
+    yy, xx = np.mgrid[-half:half + 1, -half:half + 1]
+    return xx**2 + yy**2 <= radius**2
+
+
+def _reference_morans_i(data, patch_size, *, mask=None, weights=None,
+                        footprint=None):
     """
     Slow pure-NumPy reference for the sliding Moran's I statistic.
     """
@@ -63,11 +74,17 @@ def _reference_morans_i(data, patch_size, *, mask=None, weights=None):
 
     sums = [usable.astype(float), wts, wts * values, wts * values**2,
             wts * neighbor_mean, wts * values * neighbor_mean]
-    sums = [_slow_box_sum(array, patch_size) for array in sums]
+    if footprint is None:
+        sums = [_slow_box_sum(array, patch_size) for array in sums]
+        n_patch = patch_size**2
+    else:
+        sums = [correlate(array, footprint.astype(float), mode='constant')
+                for array in sums]
+        n_patch = footprint.sum()
     count, sum_w, sum_x, sum_xx, sum_n, sum_xn = sums
 
     result = np.full(data.shape, np.nan)
-    good = usable & (count >= 0.25 * patch_size**2)
+    good = usable & (count >= 0.25 * n_patch - 1.0e-9)
     with np.errstate(invalid='ignore', divide='ignore'):
         mean = sum_x / sum_w
         var = sum_xx / sum_w - mean**2
@@ -219,7 +236,8 @@ class TestMakeMoransIMap:
         assert_allclose(result, expected, atol=1e-4)
 
     @pytest.mark.parametrize('ratio', [1.0e-15, 1.0e-30, 1.0e15, 1.0e30])
-    def test_weights_dynamic_range(self, noise, ratio):
+    @pytest.mark.parametrize('patch_shape', ['square', 'disk'])
+    def test_weights_dynamic_range(self, noise, patch_shape, ratio):
         """
         Test that a region whose weights differ from the other weights
         by a very large factor does not corrupt the statistic.
@@ -232,8 +250,9 @@ class TestMakeMoransIMap:
         """
         weights = np.ones(noise.shape)
         weights[60:140, 60:140] = ratio
-        expected = make_morans_i_map(noise)
-        result = make_morans_i_map(noise, weights=weights)
+        expected = make_morans_i_map(noise, patch_shape=patch_shape)
+        result = make_morans_i_map(noise, patch_shape=patch_shape,
+                                   weights=weights)
         assert np.all(np.isfinite(result))
         inside = (slice(75, 125), slice(75, 125))
         assert_allclose(result[inside], expected[inside], atol=1e-3)
@@ -482,7 +501,8 @@ class TestMakeMoransIMap:
                 assert_allclose(result, expected, atol=1e-6)
 
     @pytest.mark.parametrize('n_threads', [1, 3])
-    def test_bands(self, monkeypatch, n_threads):
+    @pytest.mark.parametrize('patch_shape', ['square', 'disk'])
+    def test_bands(self, monkeypatch, patch_shape, n_threads):
         """
         Test that data and weights that are converted in several
         bands of rows give the same results as data and weights that
@@ -497,8 +517,10 @@ class TestMakeMoransIMap:
         weights = rng.uniform(0.5, 2.0, data.shape).astype(np.float32)
         mask = np.zeros(data.shape, dtype=bool)
         mask[:, 300] = True
-        expected = make_morans_i_map(data, mask=mask, weights=weights)
-        expected_mask = make_morans_i_mask(data, mask=mask, weights=weights)
+        expected = make_morans_i_map(data, mask=mask, weights=weights,
+                                     patch_shape=patch_shape)
+        expected_mask = make_morans_i_mask(data, mask=mask, weights=weights,
+                                           patch_shape=patch_shape)
 
         monkeypatch.setattr('photutils.background.morans_i._BAND_PIXELS',
                             2000)
@@ -509,7 +531,7 @@ class TestMakeMoransIMap:
                   (data.astype('>f4'), weights.astype('>f8')))
         for band_data, band_weights in inputs:
             kwargs = {'mask': mask, 'weights': band_weights,
-                      'n_threads': n_threads}
+                      'patch_shape': patch_shape, 'n_threads': n_threads}
             result = make_morans_i_map(band_data, **kwargs)
             assert_equal(np.isnan(result), np.isnan(expected))
             assert_allclose(result, expected, atol=1e-5)
@@ -565,7 +587,8 @@ class TestMakeMoransIMap:
 
     @pytest.mark.parametrize('value', [1.0e8, 1.0e10, -1.0e30])
     @pytest.mark.parametrize('shape', [(201, 251), (120, 300)])
-    def test_extreme_value(self, shape, value):
+    @pytest.mark.parametrize('patch_shape', ['square', 'disk'])
+    def test_extreme_value(self, patch_shape, shape, value):
         """
         Test that a single unmasked extreme value changes only the
         statistic of the patches that contain it.
@@ -576,17 +599,18 @@ class TestMakeMoransIMap:
         """
         rng = np.random.default_rng(1)
         data = rng.normal(0.0, 1.0, shape)
-        expected = make_morans_i_map(data)
+        expected = make_morans_i_map(data, patch_shape=patch_shape)
         data[30, 40] = value
-        result = make_morans_i_map(data)
+        result = make_morans_i_map(data, patch_shape=patch_shape)
         far = np.ones(shape, dtype=bool)
-        far[18:43, 28:53] = False
+        far[15:46, 25:56] = False
         assert np.all(np.isfinite(result[far]))
         assert_allclose(result[far], expected[far], atol=1e-5)
         assert not np.allclose(result[~far], expected[~far], atol=1e-5)
 
     @pytest.mark.parametrize('shape', [(201, 251), (120, 300)])
-    def test_extreme_value_and_weight(self, shape):
+    @pytest.mark.parametrize('patch_shape', ['square', 'disk'])
+    def test_extreme_value_and_weight(self, patch_shape, shape):
         """
         Test that a single unmasked extreme value with an extreme
         weight changes only the statistic of the patches that contain
@@ -599,12 +623,14 @@ class TestMakeMoransIMap:
         rng = np.random.default_rng(1)
         data = rng.normal(0.0, 1.0, shape)
         weights = np.ones(shape)
-        expected = make_morans_i_map(data, weights=weights)
+        expected = make_morans_i_map(data, weights=weights,
+                                     patch_shape=patch_shape)
         data[30, 40] = 1.0e30
         weights[30, 40] = 1.0e30
-        result = make_morans_i_map(data, weights=weights)
+        result = make_morans_i_map(data, weights=weights,
+                                   patch_shape=patch_shape)
         far = np.ones(shape, dtype=bool)
-        far[18:43, 28:53] = False
+        far[15:46, 25:56] = False
         assert np.all(np.isfinite(result[far]))
         assert_allclose(result[far], expected[far], atol=1e-5)
         assert not np.allclose(result[~far], expected[~far], atol=1e-5)
@@ -706,6 +732,50 @@ class TestMakeMoransIMap:
         for array, original in zip((data, mask, weights), originals,
                                    strict=True):
             assert_equal(array, original)
+
+    @pytest.mark.parametrize('patch_size', [7, 9, 21])
+    def test_disk_reference(self, small, patch_size):
+        """
+        Test a disk patch against a reference with masked pixels,
+        nonfinite values, and weights, including the image edges.
+        """
+        data = small.copy()
+        data[5, 5] = np.nan
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[10:14, 10:14] = True
+        rng = np.random.default_rng(11)
+        weights = rng.uniform(0.5, 2.0, data.shape)
+        weights[30, 30] = 0.0
+        footprint = _disk_footprint(patch_size)
+        for kwargs in ({}, {'mask': mask, 'weights': weights}):
+            result = make_morans_i_map(data, patch_size=patch_size,
+                                       patch_shape='disk', **kwargs)
+            expected = _reference_morans_i(data, patch_size,
+                                           footprint=footprint, **kwargs)
+            assert np.any(np.isfinite(expected))
+            assert_equal(np.isnan(result), np.isnan(expected))
+            assert_allclose(result, expected, atol=1e-5)
+
+    def test_disk_n_threads(self, noise):
+        expected = make_morans_i_map(noise, patch_shape='disk')
+        for n_threads in (2, 7):
+            result = make_morans_i_map(noise, patch_shape='disk',
+                                       n_threads=n_threads)
+            assert_allclose(result, expected, atol=1e-6)
+
+    def test_disk_noise(self, noise):
+        """
+        Test that a disk patch has the noise of a square patch with
+        the same area.
+        """
+        result = make_morans_i_map(noise, patch_shape='disk')
+        assert_allclose(np.std(result), np.std(make_morans_i_map(noise)),
+                        rtol=0.1)
+
+    def test_patch_shape_inputs(self, noise):
+        match = "patch_shape must be 'square' or 'disk'"
+        with pytest.raises(ValueError, match=match):
+            make_morans_i_map(noise, patch_shape='circle')
 
 
 class TestMakeMoransIMask:
@@ -843,7 +913,8 @@ class TestMakeMoransIMask:
         assert np.sum(high) < np.sum(low)
         assert np.all(low[high])
 
-    def test_n_sigma_truncated_patches(self):
+    @pytest.mark.parametrize('patch_shape', ['square', 'disk'])
+    def test_n_sigma_truncated_patches(self, patch_shape):
         """
         Test that pure noise is not flagged more often near the image
         edges than in the interior.
@@ -864,7 +935,8 @@ class TestMakeMoransIMask:
         for seed in range(n_images):
             rng = np.random.default_rng(seed)
             data = rng.normal(0.0, 1.0, shape)
-            fraction += make_morans_i_mask(data, opening_iterations=0)
+            fraction += make_morans_i_mask(data, patch_shape=patch_shape,
+                                           opening_iterations=0)
         fraction /= n_images
         assert 0.001 < np.mean(fraction[interior]) < 0.01
         assert np.mean(fraction[near_edge]) < 2.0 * np.mean(fraction[interior])
@@ -1143,6 +1215,38 @@ class TestMakeMoransIMask:
         data = make_100gaussians_image()
         assert_equal(make_morans_i_mask(data, n_threads=4),
                      make_morans_i_mask(data))
+
+    def test_disk_round_footprint(self):
+        """
+        Test that a disk patch gives round source regions at all source
+        brightnesses, while a square patch gives square regions.
+        """
+        rng = np.random.default_rng(12)
+        data = rng.normal(0.0, 1.0, (120, 600))
+        yy, xx = np.mgrid[:120, :600]
+        centers = [(60, 60 + 120 * i) for i in range(5)]
+        for (ycen, xcen), peak in zip(centers, (3.0, 10.0, 100.0, 1.0e3,
+                                                1.0e4), strict=True):
+            data += peak * np.exp(-((xx - xcen)**2 + (yy - ycen)**2) / 8.0)
+
+        def fill_ratios(mask):
+            labels, _ = label(mask)
+            ratios = []
+            for center in centers:
+                ys, xs = np.nonzero(labels == labels[center])
+                ratios.append(ys.size / ((np.ptp(ys) + 1) * (np.ptp(xs) + 1)))
+            return np.array(ratios)
+
+        disk = make_morans_i_mask(data, patch_shape='disk',
+                                  opening_iterations=0)
+        square = make_morans_i_mask(data, opening_iterations=0)
+        assert np.all(np.abs(fill_ratios(disk) - np.pi / 4) < 0.06)
+        assert np.all(fill_ratios(square) > 0.9)
+
+        # The default opening for a disk patch has 2 iterations.
+        assert_equal(make_morans_i_mask(data, patch_shape='disk'),
+                     make_morans_i_mask(data, patch_shape='disk',
+                                        opening_iterations=2))
 
     def test_nddata(self):
         data = make_100gaussians_image()

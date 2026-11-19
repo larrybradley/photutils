@@ -17,7 +17,8 @@ from astropy.units import Quantity
 from astropy.utils.exceptions import AstropyUserWarning
 
 from photutils.background._morans_i import (fill_holes, flag_sources,
-                                            morans_i_rows, opening)
+                                            morans_i_rows, morans_i_rows_rects,
+                                            opening)
 from photutils.utils._misc import split_masked_array
 
 __all__ = ['make_morans_i_map', 'make_morans_i_mask']
@@ -261,6 +262,42 @@ def _image_scales(values):
     return min(mean_sq, _MAX_MEAN_SQ_RATIO * robust_std**2), max_abs
 
 
+def _disk_rectangles(patch_size):
+    """
+    Return the rectangles whose union is the digital disk that has the
+    same area as a square patch.
+
+    The disk contains the pixels whose centers are within a radius of
+    ``patch_size / sqrt(pi)`` of the center pixel. It is the union of
+    one centered rectangle for each distinct half-width of its rows.
+
+    Parameters
+    ----------
+    patch_size : int
+        The side length of the square patch.
+
+    Returns
+    -------
+    heights : 1D intp `~numpy.ndarray`
+        The half-heights of the rectangles, in decreasing order.
+
+    widths : 1D intp `~numpy.ndarray`
+        The half-widths of the rectangles, in increasing order.
+
+    n_pixels : int
+        The number of pixels in the disk.
+    """
+    radius = patch_size / math.sqrt(math.pi)
+    offsets = np.arange(int(radius) + 1)
+    half_widths = np.floor(np.sqrt(radius**2 - offsets**2)).astype(np.intp)
+    widths = np.unique(half_widths)
+    heights = np.array([offsets[half_widths >= width].max()
+                        for width in widths], dtype=np.intp)
+    n_pixels = int(2 * half_widths[0] + 1
+                   + 2 * np.sum(2 * half_widths[1:] + 1))
+    return heights, widths, n_pixels
+
+
 def _kernel_ready(array, dtype):
     """
     Return whether the kernel can read an array without a copy.
@@ -349,7 +386,7 @@ def _validate_n_threads(n_threads):
     return int(n_threads)
 
 
-def _make_map(data, *, patch_size, mask, weights, n_threads,
+def _make_map(data, *, patch_size, patch_shape, mask, weights, n_threads,
               with_fraction=False):
     """
     Calculate the Moran's I map and, optionally, the usable fraction of
@@ -357,7 +394,7 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
 
     Parameters
     ----------
-    data, patch_size, mask, weights, n_threads
+    data, patch_size, patch_shape, mask, weights, n_threads
         See `make_morans_i_map`.
 
     with_fraction : bool, optional
@@ -401,6 +438,10 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
             or not isinstance(patch_size, (int, np.integer))
             or patch_size <= 3 or patch_size % 2 == 0):
         msg = 'patch_size must be an odd integer larger than 3'
+        raise ValueError(msg)
+
+    if patch_shape not in ('square', 'disk'):
+        msg = "patch_shape must be 'square' or 'disk'"
         raise ValueError(msg)
 
     if mask is not None:
@@ -462,6 +503,25 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
     fraction = None
     if with_fraction:
         fraction = np.empty(data.shape, dtype=np.uint16)
+    kwargs = {'pedestal': pedestal, 'max_abs': max_abs,
+              'typical_weight': typical_weight,
+              'max_weight_ratio': _MAX_WEIGHT_RATIO,
+              'image_mean_sq': image_mean_sq}
+
+    # The statistic of each row depends only on the rows within the
+    # margin of it
+    if patch_shape == 'disk':
+        heights, widths, n_pixels = _disk_rectangles(patch_size)
+        kernel = morans_i_rows_rects
+        shape_args = (heights, widths)
+        kwargs['min_count'] = _MIN_PATCH_FRACTION * n_pixels
+        margin = int(heights[0]) + 1
+    else:
+        kernel = morans_i_rows
+        shape_args = ()
+        kwargs['patch_size'] = patch_size
+        kwargs['min_count'] = _MIN_PATCH_FRACTION * patch_size**2
+        margin = patch_size // 2 + 1
 
     # The image is processed in bands of rows, with at least one band
     # for each thread. Data and weights that the kernel cannot read
@@ -476,10 +536,6 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
         n_bands = min(n_bands, max(1, ny))
     edges = np.linspace(0, ny, n_bands + 1).astype(int)
 
-    # The statistic of each row depends only on the rows within this
-    # many rows of it
-    margin = patch_size // 2 + 1
-
     def calc_band(rows):
         start, stop = rows
         lower = max(start - margin, 0)
@@ -489,15 +545,11 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
             band_weights = _scale_weights(weights[band], weight_scale)
         elif weights is not None:
             band_weights = np.ascontiguousarray(weights[band], dtype=dtype)
-        morans_i_rows(
-            np.ascontiguousarray(data[band], dtype=dtype),
-            None if mask is None else mask[band], band_weights, result[band],
-            None if fraction is None else fraction[band], pedestal=pedestal,
-            max_abs=max_abs, typical_weight=typical_weight,
-            max_weight_ratio=_MAX_WEIGHT_RATIO, image_mean_sq=image_mean_sq,
-            patch_size=patch_size,
-            min_count=_MIN_PATCH_FRACTION * patch_size**2,
-            row_start=start - lower, row_stop=stop - lower)
+        kernel(np.ascontiguousarray(data[band], dtype=dtype),
+               None if mask is None else mask[band], band_weights,
+               result[band], None if fraction is None else fraction[band],
+               *shape_args, row_start=start - lower, row_stop=stop - lower,
+               **kwargs)
 
     # Each band writes separate rows of the results
     bands = list(pairwise(edges))
@@ -510,8 +562,8 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
     return result, fraction
 
 
-def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None,
-                      n_threads=1):
+def make_morans_i_map(data, *, patch_size=21, patch_shape='square',
+                      mask=None, weights=None, n_threads=1):
     """
     Calculate a map of the Moran's I spatial autocorrelation statistic.
 
@@ -543,6 +595,15 @@ def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None,
         statistic, while large patches lose spatial resolution. The
         standard deviation of the statistic for uncorrelated noise is
         approximately ``0.5 / patch_size``.
+
+    patch_shape : {'square', 'disk'}, optional
+        The shape of the patch. A disk patch contains the pixels whose
+        centers are within a radius of ``patch_size / sqrt(pi)`` of the
+        center pixel, so that it has the same area and about the same
+        noise as the square patch. A compact source gives the statistic
+        a footprint with the shape of the patch, so a disk patch gives
+        round footprints instead of square ones. It is several times
+        slower to calculate.
 
     mask : 2D bool array_like, optional
         A boolean mask with the same shape as ``data``, where `True`
@@ -649,8 +710,8 @@ def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None,
     >>> print(f'{result[10, 10]:.2f}')
     -0.01
     """
-    return _make_map(data, patch_size=patch_size, mask=mask,
-                     weights=weights, n_threads=n_threads)[0]
+    return _make_map(data, patch_size=patch_size, patch_shape=patch_shape,
+                     mask=mask, weights=weights, n_threads=n_threads)[0]
 
 
 def _sorted_median(values, start, stop):
@@ -806,9 +867,9 @@ def _calc_thresholds(sample, fraction_sample, *, n_sigma, patch_size):
     return thresholds.astype(np.float32)
 
 
-def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
-                       mask=None, weights=None, opening_iterations=None,
-                       n_threads=1):
+def make_morans_i_mask(data, *, patch_size=21, patch_shape='square',
+                       n_sigma=3.0, percent=None, mask=None, weights=None,
+                       opening_iterations=None, n_threads=1):
     """
     Make a source mask using the Moran's I spatial autocorrelation
     statistic.
@@ -837,6 +898,11 @@ def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
         the statistic. It must be an odd integer larger than 3. Sources
         are masked out to a distance of approximately half the patch
         size beyond where they are detected.
+
+    patch_shape : {'square', 'disk'}, optional
+        The shape of the patch (see `make_morans_i_map`). A disk patch
+        gives round masked regions instead of square ones, at a higher
+        computational cost.
 
     n_sigma : float, optional
         The number of standard deviations above the background value of
@@ -906,11 +972,13 @@ def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
         Regions are not eroded from the image edges or from pixels
         where the statistic is undefined (e.g., masked pixels or
         regions with too few usable pixels). If `None`,
-        ``patch_size // 2 - 2`` iterations are used. A detected source
-        is flagged in a region at least as wide as the patch, so the
-        default keeps the sources while rounding the square shape that
-        the patch gives their regions. Larger values remove compact
-        sources. Set to 0 to skip this step.
+        ``patch_size // 2 - 2`` iterations are used for a square patch
+        and 2 iterations are used for a disk patch. For a square patch,
+        a detected source is flagged in a region at least as wide as
+        the patch, so the default keeps the sources while rounding the
+        square shape that the patch gives their regions. Larger values
+        remove compact sources. A disk patch gives round regions
+        without the opening. Set to 0 to skip this step.
 
     n_threads : int, optional
         The number of threads used to calculate the statistic (see
@@ -976,7 +1044,8 @@ def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
         msg = 'opening_iterations must be a nonnegative integer'
         raise ValueError(msg)
 
-    stat, fraction = _make_map(data, patch_size=patch_size, mask=mask,
+    stat, fraction = _make_map(data, patch_size=patch_size,
+                               patch_shape=patch_shape, mask=mask,
                                weights=weights, n_threads=n_threads,
                                with_fraction=percent is None)
     has_stat = partial(_finite_pixels, stat)
@@ -991,7 +1060,10 @@ def make_morans_i_mask(data, *, patch_size=21, n_sigma=3.0, percent=None,
             warnings.warn(msg, AstropyUserWarning, stacklevel=2)
         return np.zeros(stat.shape, dtype=bool)
     if opening_iterations is None:
-        opening_iterations = patch_size // 2 - 2
+        if patch_shape == 'square':
+            opening_iterations = patch_size // 2 - 2
+        else:
+            opening_iterations = 2
 
     if percent is None:
         thresholds = _calc_thresholds(
