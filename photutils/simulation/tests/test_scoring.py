@@ -121,7 +121,7 @@ class TestMatchSegments:
         nearest, with half-pixel positions rounding up.
         """
         # Label 1 covers pixels 2 to 6, so x = 6.49 is in it and 6.5 is
-        # not, while x = 1.5 rounds up into pixel 2
+        # not, while x = 1.5 rounds up into pixel 2.
         sources = make_sources([6.49, 6.5, 1.5], [4.0, 4.0, 4.0],
                                [1.0, 1.0, 1.0])
         result = match_segments(segm, sources)
@@ -192,12 +192,12 @@ class TestMatchSources:
         assert_allclose(result['separation'], [0.9, 0.2])
 
         # The nearest candidate of the brighter input has the higher
-        # index
+        # index.
         result = match_sources(x_det[::-1], y_det, sources, 1.5)
         assert_array_equal(result['match_index'], [0, 1])
         assert_allclose(result['separation'], [0.9, 0.2])
 
-        # The remaining detection is out of range of the fainter input
+        # The remaining detection is out of range of the fainter input.
         result = match_sources(x_det, y_det, sources, 0.5)
         assert_array_equal(result['detected'], [False, True])
         assert_array_equal(result['blended'], [False, False])
@@ -461,7 +461,7 @@ class TestFalseDetectionRate:
         for frame in frames:
             assert_allclose(np.std(frame), 3.0, rtol=0.05)
             assert abs(np.mean(frame)) < 0.2
-        # The kernel correlates neighboring pixels
+        # The kernel correlates neighboring pixels.
         shifted = np.corrcoef(frames[2][:, :-1].ravel(),
                               frames[2][:, 1:].ravel())[0, 1]
         assert shifted > 0.5
@@ -496,7 +496,7 @@ def test_masked_columns_from_vstack():
     result = completeness([True, False], stacked['snr'], [0, 2])
     assert_array_equal(result['n_sources'], [1])
 
-    # A masked priority ranks below every finite priority
+    # A masked priority ranks below every finite priority.
     sources = make_sources([3.0, 4.0], [3.0, 4.0], [1.0, 1.0])
     sources['rank'] = np.ma.MaskedArray([0.0, -5.0], mask=[True, False])
     result = match_segments(segm, sources, priority='rank')

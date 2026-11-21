@@ -473,7 +473,7 @@ def false_detection_rate(detect, shape, *, n_trials=10, stddev=1.0,
         image = make_noise_image(shape, mean=0.0, stddev=stddev,
                                  kernel=kernel, seed=trial_seed)
         with warnings.catch_warnings():
-            # No detections is the expected result on a noise image
+            # No detections is the expected result on a noise image.
             warnings.simplefilter('ignore', NoDetectionsWarning)
             detections = detect(image)
         n_detections[trial] = _count_detections(detections)
