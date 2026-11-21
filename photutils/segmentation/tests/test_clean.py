@@ -71,7 +71,7 @@ class TestGetSpuriousLabels:
 
     def test_faint_neighbor_absorbs(self):
         # Without the star, the near blob survives and its own wing
-        # absorbs the faint blob
+        # absorbs the faint blob.
         data = make_scene([NEAR_BLOB, FAINT_BLOB])
         segm = detect_sources(data, THRESHOLD, N_PIXELS)
         near, faint = labels_at(segm, [NEAR_BLOB, FAINT_BLOB])
@@ -97,7 +97,7 @@ class TestGetSpuriousLabels:
         faint = (5.3, 30.0, 22.0, 3.0)
 
         # Without the star, the broad blob's wing reaches the faint
-        # blob
+        # blob.
         data = make_scene([broad, faint])
         segm = detect_sources(data, THRESHOLD, N_PIXELS)
         broad_label, faint_label = labels_at(segm, [broad, faint])
@@ -193,7 +193,7 @@ class TestGetSpuriousLabels:
         assert as_dict(result) == {blob: star}
 
     def test_clean_param(self, star_scene):
-        # A very steep model wing lets the blob survive
+        # A very steep model wing lets the blob survive.
         data, segm = star_scene
         result = get_spurious_labels(data, segm, THRESHOLD, N_PIXELS,
                                      clean_param=0.05)
@@ -211,7 +211,7 @@ class TestGetSpuriousLabels:
 
     def test_nonpositive_flux_segment_survives(self, star_scene):
         # A segment whose moment-image flux is not positive has no
-        # defined wing model and is never absorbed or an absorber
+        # defined wing model and is never absorbed or an absorber.
         data, segm = star_scene
         star, _ = labels_at(segm, [STAR, NEAR_BLOB])
         convolved_data = data.copy()
@@ -222,7 +222,7 @@ class TestGetSpuriousLabels:
 
     def test_small_segment_mthresh(self, star_scene):
         # A segment with fewer than n_pixels pixels has a zero
-        # comparison level and is absorbed by any positive wing
+        # comparison level and is absorbed by any positive wing.
         data, segm = star_scene
         star, blob = labels_at(segm, [STAR, NEAR_BLOB])
         result = get_spurious_labels(data, segm, THRESHOLD, 1000)
@@ -231,7 +231,7 @@ class TestGetSpuriousLabels:
     @pytest.mark.parametrize('value', [np.nan, np.inf])
     def test_non_finite_pixels_ignored(self, star_scene, value):
         # A non-finite pixel in a segment is excluded from every
-        # measurement rather than poisoning it
+        # measurement rather than poisoning it.
         data, segm = star_scene
         star, blob = labels_at(segm, [STAR, NEAR_BLOB])
         expected = {blob: star}
@@ -249,7 +249,7 @@ class TestGetSpuriousLabels:
 
     def test_non_finite_pixels_not_counted(self, star_scene):
         # Non-finite pixels do not count toward the n_pixels brightest
-        # pixels that set the comparison level
+        # pixels that set the comparison level.
         data, segm = star_scene
         star, blob = labels_at(segm, [STAR, NEAR_BLOB])
         n_blob = np.count_nonzero(segm.data == blob)
@@ -257,7 +257,7 @@ class TestGetSpuriousLabels:
         blob_pixels = np.flatnonzero(segm.data == blob)
         convolved_data.ravel()[blob_pixels[:-2]] = np.nan
         # With only two finite pixels, the level is zero for
-        # n_pixels=3 and the blob is absorbed
+        # n_pixels=3 and the blob is absorbed.
         result = get_spurious_labels(data, segm, THRESHOLD, 3,
                                      convolved_data=convolved_data)
         assert as_dict(result) == {blob: star}
@@ -295,7 +295,7 @@ class TestMeasuredWingModel:
 
     def test_gaussian_star_keeps_blob(self, star_scene):
         # A pure Gaussian star has no measurable light at the blob,
-        # so the blob survives, while the Moffat prior absorbs it
+        # so the blob survives, while the Moffat prior absorbs it.
         data, segm = star_scene
         star, blob = labels_at(segm, [STAR, NEAR_BLOB])
         moffat = get_spurious_labels(data, segm, THRESHOLD, N_PIXELS)
@@ -314,7 +314,7 @@ class TestMeasuredWingModel:
 
     def test_halo_keeps_real_blob(self):
         # The real blob sits on the same halo, but its own light lifts
-        # its level above the measured halo
+        # its level above the measured halo.
         data = make_scene([self.core, self.halo, self.real_blob])
         segm = detect_sources(data, THRESHOLD, N_PIXELS)
         result = get_spurious_labels(data, segm, THRESHOLD, N_PIXELS,
@@ -341,7 +341,7 @@ class TestMeasuredWingModel:
 
     def test_non_finite_annulus_falls_back(self):
         # With no usable pixels in the annulus, the measured wing is
-        # zero and nothing is absorbed
+        # zero and nothing is absorbed.
         data = make_scene([self.core, self.halo, self.marginal_blob])
         segm = detect_sources(data, THRESHOLD, N_PIXELS)
         convolved_data = data.copy()
@@ -365,7 +365,7 @@ class TestMeasuredWingModel:
 
     def test_other_sources_excluded_from_annulus(self):
         # A bright third source on the annulus does not raise the
-        # measured wing, because its pixels are excluded
+        # measured wing, because its pixels are excluded.
         data = make_scene([STAR, NEAR_BLOB, (500.0, 8.0, 52.0, 2.0)])
         segm = detect_sources(data, THRESHOLD, N_PIXELS)
         result = get_spurious_labels(data, segm, THRESHOLD, N_PIXELS,

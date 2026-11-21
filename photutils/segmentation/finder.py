@@ -422,7 +422,7 @@ class SourceFinder:
             return segment_img
 
         # Every absorber is a surviving source, so the merge is one
-        # direct reassignment of each spurious label to its absorber
+        # direct reassignment of each spurious label to its absorber.
         segment_img.reassign_labels(spurious['label'],
                                     spurious['absorbed_by'],
                                     relabel=self.relabel)

@@ -27,7 +27,7 @@ def packed():
     rng = np.random.default_rng(0)
     counts = rng.integers(0, 40, 200)
     offsets = np.zeros(len(counts) + 1, dtype=np.intp)
-    # A source with no pixels occupies one NaN placeholder
+    # A source with no pixels occupies one NaN placeholder.
     offsets[1:] = np.cumsum(np.maximum(counts, 1))
     values = rng.normal(size=offsets[-1])
     values[offsets[:-1][counts == 0]] = np.nan

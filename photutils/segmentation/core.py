@@ -1440,7 +1440,7 @@ class SegmentationImage:
         labels = np.atleast_1d(labels)
 
         # The object dtype keeps Python integers that are too large for
-        # any integer dtype, so that they can be reported below
+        # any integer dtype, so that they can be reported below.
         new_label = np.asarray(new_label, dtype=object)
         if new_label.ndim > 1 or (new_label.ndim == 1
                                   and new_label.shape != labels.shape):
@@ -1449,7 +1449,7 @@ class SegmentationImage:
             raise ValueError(msg)
 
         # Each new label is zero or a label value that the dtype of the
-        # segmentation array can hold
+        # segmentation array can hold.
         max_label = np.iinfo(self.data.dtype).max
         for value in new_label.ravel():
             try:
