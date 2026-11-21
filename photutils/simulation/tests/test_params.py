@@ -119,7 +119,7 @@ def test_make_model_params_reserved_names():
         make_model_params(shape, 5, x_name='x_mean', y_name='y_mean',
                           x_mean=(1, 2))
 
-    # x_0 is an ordinary parameter name when x_name is different
+    # The name x_0 is an ordinary parameter when x_name is different.
     params = make_model_params(shape, 5, x_name='x_mean', y_name='y_mean',
                                x_0=(1, 2))
     assert params.colnames == ['id', 'x_mean', 'y_mean', 'x_0']
@@ -345,7 +345,7 @@ def test_pairs_inside_image():
     """
     Test that both members of every pair lie inside the border margins.
     """
-    # A thin strip puts many pair midpoints near the y edges
+    # A thin strip puts many pair midpoints near the y edges.
     shape = (20, 2000)
     border = (2, 2)
     params = make_pair_params(shape, 60, 6.0, border_size=border, seed=0)
@@ -516,7 +516,7 @@ def test_satellite_units_error():
     with pytest.raises(ValueError, match=match):
         make_satellite_params(hosts, 2, 1.0, radius_unit='r_eff')
 
-    # The r_eff column is not used with pixel radii
+    # The r_eff column is not used with pixel radii.
     satellites = make_satellite_params(hosts, 2, 1.0)
     assert len(satellites) == 6
 
