@@ -23,7 +23,7 @@ def _amplitude(flux, r_eff, n, ellip):
                    * b_n**(-2 * n) * r_eff**2 * (1 - ellip))
 
 
-def _render_total(model, half_width=30):
+def _render_total(model, *, half_width=30):
     """
     Render a model at the center of a square image and return its sum.
     """
@@ -46,7 +46,7 @@ def test_sersic_total_flux(n):
     r_eff = 3
     flux = 100
     model = SersicSource(flux=flux, r_eff=r_eff, n=n)
-    total = _render_total(model, half_width)
+    total = _render_total(model, half_width=half_width)
 
     b_n = gammaincinv(2 * n, 0.5)
 
