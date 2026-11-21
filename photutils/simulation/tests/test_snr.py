@@ -15,7 +15,7 @@ from photutils.simulation import (SersicSource, make_convolved_model_image,
                                   make_model_image, optimal_snr)
 
 
-def make_error_image(shape, seed=0):
+def make_error_image(shape, *, seed=0):
     """
     Make a positive error image that varies from pixel to pixel.
     """
