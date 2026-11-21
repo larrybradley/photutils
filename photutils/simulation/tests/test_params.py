@@ -401,7 +401,7 @@ def test_pair_errors():
             make_pair_params((100, 100), 5, 3.0, **{name: (1, 2)})
 
 
-def make_hosts(with_id=True):
+def make_hosts(*, with_id=True):
     """
     Make a small table of host galaxies.
     """
