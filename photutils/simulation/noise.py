@@ -4,6 +4,7 @@ Tools for including noise in simulated data.
 """
 
 import numpy as np
+from scipy.signal import fftconvolve
 
 __all__ = ['apply_poisson_noise', 'make_noise_image',
            'noise_correlation_factor']
@@ -275,8 +276,6 @@ def _correlated_noise(shape, kernel, rng):
     image : 2D `~numpy.ndarray`
         The correlated noise.
     """
-    from scipy.signal import fftconvolve
-
     padded_shape = (shape[0] + kernel.shape[0] - 1,
                     shape[1] + kernel.shape[1] - 1)
     white = rng.standard_normal(padded_shape)
