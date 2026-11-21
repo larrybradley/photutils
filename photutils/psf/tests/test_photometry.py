@@ -3686,7 +3686,7 @@ class TestXYCovariance:
         assert 'xy_cov' not in psfphot.results_to_model_params().colnames
 
 
-def make_rotated_wcs(theta=30.0, pixel_scale=0.1):
+def make_rotated_wcs(*, theta=30.0, pixel_scale=0.1):
     """
     Make a celestial WCS whose pixel axes are rotated by ``theta``
     degrees from North, with square pixels of ``pixel_scale`` arcsec.
