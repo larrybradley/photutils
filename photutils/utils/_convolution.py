@@ -12,7 +12,7 @@ from astropy.utils.exceptions import AstropyUserWarning
 from scipy.ndimage import convolve as ndi_convolve
 
 
-def _nanconvolve(data, kernel, mask=None, mode='constant', fill_value=0.0,
+def _nanconvolve(data, kernel, *, mask=None, mode='constant', fill_value=0.0,
                  mask_output=False, max_invalid_fraction=None):
     """
     Convolve a 2D array with a 2D kernel, ignoring NaN and masked
