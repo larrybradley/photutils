@@ -14,7 +14,7 @@ from photutils.utils._optional_deps import HAS_GWCS
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 # These tests cover the deprecated functions, so the deprecation
-# warning is ignored
+# warning is ignored.
 pytestmark = pytest.mark.filterwarnings(
     'ignore:The .* function was deprecated in version 3.2')
 

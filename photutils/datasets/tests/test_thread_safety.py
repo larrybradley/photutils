@@ -21,7 +21,7 @@ from photutils.datasets import (make_model_image, make_model_params,
                                 make_noise_image)
 
 # These tests cover the deprecated functions, so the deprecation
-# warning is ignored
+# warning is ignored.
 pytestmark = pytest.mark.filterwarnings(
     'ignore:The .* function was deprecated in version 3.2')
 
