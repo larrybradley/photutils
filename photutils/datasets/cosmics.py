@@ -5,8 +5,6 @@ examples and tests.
 """
 
 import numpy as np
-from scipy.ndimage import gaussian_filter
-from skimage.draw import line_aa
 
 
 def make_cosmic_ray_image1(*, shape=(512, 512), num_cr=15,
@@ -26,14 +24,14 @@ def make_cosmic_ray_image1(*, shape=(512, 512), num_cr=15,
         The number of cosmic rays to generate.
 
     intensity_range : 2-tuple of float, optional
-        The minimum and maximum brightness of the cosmic rays.
+        The minimum and maximum total flux of each cosmic ray.
 
     length_range : 2-tuple of float, optional
         The minimum and maximum length of the tracks in pixels.
 
     width : float, optional
-        The standard deviation of the charge diffusion in pixels.
-        Typical values are 0.4 to 1.0.
+        The standard deviation of the charge diffusion in pixels. It
+        must be positive. Typical values are 0.4 to 1.0.
 
     seed : int, optional
         A seed to initialize the `numpy.random.BitGenerator`. If `None`,
@@ -44,6 +42,10 @@ def make_cosmic_ray_image1(*, shape=(512, 512), num_cr=15,
     result : 2D `~numpy.ndarray`
         An image containing only the cosmic rays.
     """
+    if width <= 0:
+        msg = 'width must be positive'
+        raise ValueError(msg)
+
     # Initialize the modern NumPy random generator
     rng = np.random.default_rng(seed=seed)
 
@@ -51,34 +53,14 @@ def make_cosmic_ray_image1(*, shape=(512, 512), num_cr=15,
     cr_image = np.zeros(shape)
 
     for _ in range(num_cr):
-        # 1. Randomize properties using the generator
+        # Randomize the track properties using the generator
         length = rng.uniform(*length_range)
         angle = rng.uniform(0, 2 * np.pi)
-        intensity = rng.uniform(*intensity_range)
+        flux = rng.uniform(*intensity_range)
+        start = (rng.integers(0, h), rng.integers(0, w))
 
-        # 2. Randomize starting position
-        start_r = rng.integers(0, h)
-        start_c = rng.integers(0, w)
-
-        # 3. Calculate end position
-        end_r = start_r + length * np.sin(angle)
-        end_c = start_c + length * np.cos(angle)
-
-        # 4. Draw anti-aliased line
-        # Use line_aa for smooth, sub-pixel accurate tracks
-        rr, cc, val = line_aa(int(start_r), int(start_c), int(end_r),
-                              int(end_c))
-
-        # Filter coordinates that fall outside the image frame
-        mask = (rr >= 0) & (rr < h) & (cc >= 0) & (cc < w)
-        rr, cc, val = rr[mask], cc[mask], val[mask]
-
-        # Add to the image
-        cr_image[rr, cc] += val * intensity
-
-    # 5. Simulate charge diffusion (blurring)
-    if width > 0:
-        cr_image = gaussian_filter(cr_image, sigma=width)
+        cr_image += draw_cosmic_ray(shape, start, angle, length, flux,
+                                    sigma=width)
 
     return cr_image
 
@@ -150,17 +132,15 @@ def draw_cosmic_ray(
         rr = int(np.floor(r))
         cc = int(np.floor(c))
 
-        rmin = max(rr - k, 0)
-        rmax = min(rr + k + 1, h)
-        cmin = max(cc - k, 0)
-        cmax = min(cc + k + 1, w)
-
-        y, x = np.mgrid[rmin:rmax, cmin:cmax]
+        # Normalize over the full kernel so that flux falling outside
+        # the image is lost instead of being added to the edge pixels.
+        y, x = np.mgrid[rr - k:rr + k + 1, cc - k:cc + k + 1]
         d2 = (y - r)**2 + (x - c)**2
 
         weights = np.exp(-0.5 * d2 / sigma**2)
         weights /= weights.sum()
 
-        img[rmin:rmax, cmin:cmax] += flux * weights
+        keep = (y >= 0) & (y < h) & (x >= 0) & (x < w)
+        img[y[keep], x[keep]] += flux * weights[keep]
 
     return img
