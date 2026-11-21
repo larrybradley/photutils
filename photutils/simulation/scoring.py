@@ -7,7 +7,9 @@ of a simulated image.
 import warnings
 
 import numpy as np
+from astropy.stats import binom_conf_interval
 from astropy.table import QTable, Table
+from scipy.spatial import KDTree
 
 from photutils.simulation.noise import make_noise_image
 from photutils.utils.exceptions import NoDetectionsWarning
@@ -215,8 +217,6 @@ def match_sources(x, y, params_table, max_separation, *, x_name='x_0',
     >>> print(result.meta['unmatched_indices'])
     [1]
     """
-    from scipy.spatial import KDTree
-
     if priority not in params_table.colnames:
         msg = f'params_table has no "{priority}" column'
         raise ValueError(msg)
@@ -343,8 +343,6 @@ def completeness(detected, values, bins, *, confidence=0.683):
         5.0    10.0       110         80        0.727 0.683 0.768
        10.0    20.0       293        293        1.000 0.997 1.000
     """
-    from astropy.stats import binom_conf_interval
-
     detected = np.asarray(detected, dtype=bool)
     values = _as_float(values)
     if detected.shape != values.shape:
