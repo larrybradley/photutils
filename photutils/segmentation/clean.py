@@ -24,7 +24,7 @@ __all__ = ['get_spurious_labels']
 CLEAN_ZONE = 10.0
 
 # The wing model is treated as zero beyond this value of its radial
-# argument, as in SourceExtractor
+# argument, as in SourceExtractor.
 MAX_MODEL_ARG = 1e10
 
 # The measured wing model samples each annulus at this many angles
@@ -379,7 +379,7 @@ def _measure_segments(data, convolved_data, segmentation_image, threshold,
         pixel_thresh = catalog._segment_gather(threshold)[0]
 
     # The wing model is normalized with the mean threshold over the
-    # segment pixels
+    # segment pixels.
     thresh = np.add.reduceat(pixel_thresh, starts) / np.maximum(counts, 1)
     props['thresh'] = thresh
 
@@ -397,7 +397,7 @@ def _measure_segments(data, convolved_data, segmentation_image, threshold,
                                       props['a'], props['b'])
 
     # The comparison level is the height of the n_pixels-th brightest
-    # pixel above the threshold (zero for segments with fewer pixels)
+    # pixel above the threshold (zero for segments with fewer pixels).
     excess = np.ascontiguousarray(conv_values - pixel_thresh)
     kth = batch_kth_largest(excess, offsets=offsets, counts=counts,
                             k=n_pixels)
@@ -482,7 +482,7 @@ def _find_absorbers(props, clean_param, wing_model, convolved_data,
     n_sources = len(x)
     absorbed_by = np.full(n_sources, -1, dtype=np.intp)
 
-    # Only sources with a defined position and size take part
+    # Only sources with a defined position and size take part.
     finite = np.isfinite(x) & np.isfinite(y) & np.isfinite(a)
     finite_idx = np.flatnonzero(finite)
     if len(finite_idx) < 2:
@@ -562,7 +562,7 @@ def _candidate_pairs(x, y, a):
     i = np.repeat(np.arange(len(x)), counts)
     j = np.concatenate(neighbors).astype(np.intp)
     # Each pair can be found from both sides, so keep one copy of
-    # each, with i < j, and drop the self pairs
+    # each, with i < j, and drop the self pairs.
     lo = np.minimum(i, j)
     hi = np.maximum(i, j)
     keys = np.unique((lo * len(x) + hi)[lo != hi])

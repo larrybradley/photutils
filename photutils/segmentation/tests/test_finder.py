@@ -207,7 +207,7 @@ class TestSourceFinderClean:
         cleaned = finder(data, THRESHOLD)
         assert cleaned.n_labels == 1
         assert_equal(cleaned.labels, [1])
-        # The blob pixels now belong to the star's segment
+        # The blob pixels now belong to the star's segment.
         assert_equal(cleaned.data > 0, segm.data > 0)
 
     def test_clean_with_units(self):
@@ -264,7 +264,7 @@ class TestSourceFinderClean:
 
     def test_wing_model(self):
         # A pure Gaussian star has no measurable wing, so the measured
-        # model keeps the blob that the Moffat prior absorbs
+        # model keeps the blob that the Moffat prior absorbs.
         data = make_scene([STAR, NEAR_BLOB])
         finder = SourceFinder(n_pixels=N_PIXELS, clean=True,
                               wing_model='measured')
