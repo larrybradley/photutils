@@ -36,7 +36,7 @@ def cusp_nodes(lower, upper, center):
             (half * weights).ravel() / (upper - lower))
 
 
-def reference_render(model, x, y, x_0, y_0, cell_size=1.0):
+def reference_render(model, x, y, x_0, y_0, *, cell_size=1.0):
     """
     Render a model with a converged reference integration.
 
@@ -65,7 +65,7 @@ def reference_render(model, x, y, x_0, y_0, cell_size=1.0):
     return result
 
 
-def max_error(model, x_0, y_0, n_nodes, shape=(41, 41)):
+def max_error(model, x_0, y_0, n_nodes, *, shape=(41, 41)):
     """
     Return the largest error of the rendered model relative to the peak.
     """
