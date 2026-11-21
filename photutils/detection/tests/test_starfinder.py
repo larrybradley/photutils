@@ -10,6 +10,7 @@ from astropy.table import Table
 from numpy.testing import assert_allclose, assert_array_equal, assert_equal
 
 from photutils.detection import StarFinder
+from photutils.detection.starfinder import _StarFinderCatalog
 from photutils.utils.exceptions import (NoDetectionsWarning,
                                         PhotutilsDeprecationWarning)
 
@@ -412,8 +413,6 @@ class TestStarFinder:
         Regression test: mask should be applied to cutout property
         calculations, not just the source-finding step.
         """
-        from photutils.detection.starfinder import _StarFinderCatalog
-
         # Create a small image with one source
         data = np.zeros((21, 21))
         data[10, 10] = 100.0
