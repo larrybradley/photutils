@@ -33,7 +33,7 @@ _N_STRIP_ROWS = 256
 # Weighted values and weights larger than this factor times their
 # typical size are added directly instead of through the fast Fourier
 # transform and the running sums of the box filter, whose rounding
-# errors scale with the largest value they include
+# errors scale with the largest value they include.
 _DIRECT_FACTOR = 1.0e6
 
 # Approximate number of pixels sampled to estimate the typical weight
@@ -185,7 +185,7 @@ def _make_weights(data, error, mask):
         weights = 1.0 / np.where(good_error, error, 1.0)**2
 
     # Nonfinite values must be replaced because they are not removed by
-    # a zero weight
+    # a zero weight.
     data[bad] = 0.0
     weights[bad] = 0.0
     return data, weights
@@ -273,7 +273,7 @@ def _correlate(image, kernel, limit):
     result : 2D `~numpy.ndarray`
         The correlated image.
     """
-    # Convolution with the flipped kernel is correlation
+    # Convolution with the flipped kernel is correlation.
     flipped = kernel[::-1, ::-1]
     small, yy, xx, values = _split_large(image, limit)
     result = oaconvolve(small, flipped, mode='same')
@@ -572,7 +572,7 @@ class MatchedFilterStarFinder(StarFinderBase):
         min_pp = (_MIN_WEIGHT_FRACTION * typical_weight
                   * np.sum(self.kernel**2))
         # A weighted value is the significance of the pixel times the
-        # square root of its weight
+        # square root of its weight.
         limits = (_DIRECT_FACTOR * math.sqrt(typical_weight),
                   _DIRECT_FACTOR * typical_weight)
 
