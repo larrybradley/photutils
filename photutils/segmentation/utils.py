@@ -29,7 +29,7 @@ _MIN_WEIGHT_FRACTION = 1.0e-8
 # Weighted values and weights larger than this factor times their
 # typical size are correlated directly instead of with the fast Fourier
 # transform, whose rounding errors scale with the largest value in each
-# block of the image
+# block of the image.
 _DIRECT_FACTOR = 1.0e6
 
 # Approximate number of pixels sampled to estimate the typical weight
@@ -443,7 +443,7 @@ def _strip_weights(data, error, mask, rows):
         weights = 1.0 / np.where(good_error, strip_error, 1.0)**2
 
     # Nonfinite values must be replaced because they are not removed by
-    # a zero weight
+    # a zero weight.
     strip[bad] = 0.0
     weights[bad] = 0.0
     return strip, weights
@@ -477,7 +477,7 @@ def _correlate(image, kernel, limit):
     result : 2D `~numpy.ndarray`
         The correlated image.
     """
-    # Convolution with the flipped kernel is correlation
+    # Convolution with the flipped kernel is correlation.
     flipped = kernel[::-1, ::-1]
     large = np.abs(image) > limit
     if not np.any(large):
@@ -533,7 +533,7 @@ def _matched_filter_strips(data, kernel, error, mask, typical_weight,
     norm = np.sum(kernel2)
     min_kk = _MIN_WEIGHT_FRACTION * typical_weight * norm
     # A weighted value is the significance of the pixel times the square
-    # root of its weight
+    # root of its weight.
     data_limit = _DIRECT_FACTOR * math.sqrt(typical_weight)
     weight_limit = _DIRECT_FACTOR * typical_weight
 
