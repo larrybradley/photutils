@@ -198,7 +198,7 @@ def sep_removed_labels(segmap, segmap_clean):
     """
     removed = np.unique(segmap[(segmap > 0) & (segmap_clean == 0)])
     # SEP drops whole objects, so every pixel of a removed label must
-    # be absent from the cleaned map
+    # be absent from the cleaned map.
     if np.any(segmap_clean[np.isin(segmap, removed)] > 0):
         msg = 'a SEP object was only partially removed'
         raise ValueError(msg)
