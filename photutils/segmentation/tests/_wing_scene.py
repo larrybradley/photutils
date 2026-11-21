@@ -24,7 +24,7 @@ FAINT_BLOB = (5.3, 30.0, 40.0, 3.0)
 FAR_BLOB = (7.0, 30.0, 12.0, 2.5)
 
 
-def make_scene(sources, shape=(100, 60)):
+def make_scene(sources, *, shape=(100, 60)):
     """
     Return a noiseless image of Gaussian sources.
 
