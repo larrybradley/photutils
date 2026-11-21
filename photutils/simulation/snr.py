@@ -203,7 +203,7 @@ def optimal_snr(model, params_table, error, *, psf_model=None, n_nodes=None,
     _reject_units_and_local_bkg('optimal_snr', model, params_table,
                                 params_map)
 
-    # Pixels with an error that is not finite and positive are excluded
+    # Pixels with an error that is not finite and positive are excluded.
     with np.errstate(invalid='ignore'):
         good = np.isfinite(error) & (error > 0)
 
@@ -226,7 +226,7 @@ def optimal_snr(model, params_table, error, *, psf_model=None, n_nodes=None,
             slices = _source_slices(mod_shape, x0, y0)
             if not _can_reach_image(slices, margins, shape):
                 continue
-            # Only the image and the PSF margin around it can contribute
+            # Only the image and the PSF margin around it can contribute.
             slices = tuple(
                 slice(max(slc.start, -mar), min(slc.stop, size + mar))
                 for slc, mar, size in zip(slices, margins, shape,
@@ -235,7 +235,7 @@ def optimal_snr(model, params_table, error, *, psf_model=None, n_nodes=None,
                                                   x0, y0,
                                                   oversample=oversample,
                                                   n_nodes=n_nodes)
-            # The reach check and the trim guarantee an overlap
+            # The reach check and the trim guarantee an overlap.
             slices, slices_cutout = trim_slices(out_slices, shape)
 
         use = good[slices]

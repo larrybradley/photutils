@@ -524,7 +524,7 @@ def make_convolved_model_image(shape, model, params_table, psf_model, *,
         slices = _source_slices(mod_shape, x0, y0)
         if not _can_reach_image(slices, margins, shape):
             continue
-        # Only the image and the PSF margin around it can contribute
+        # Only the image and the PSF margin around it can contribute.
         slices = tuple(slice(max(slc.start, -mar), min(slc.stop, size + mar))
                        for slc, mar, size in zip(slices, margins, shape,
                                                  strict=True))
@@ -532,7 +532,7 @@ def make_convolved_model_image(shape, model, params_table, psf_model, *,
         out_slices, cutout = render_convolved(model, psf_model, slices, x0,
                                               y0, oversample=oversample,
                                               n_nodes=n_nodes)
-        # The reach check and the trim guarantee an overlap
+        # The reach check and the trim guarantee an overlap.
         slices_image, slices_cutout = trim_slices(out_slices, shape)
         image[slices_image] += cutout[slices_cutout]
 
@@ -972,13 +972,13 @@ def _make_params_map(model, params_table, x_name, y_name, params_map):
     xypos_map = {x_name: x_name, y_name: y_name}
 
     # By default, use the model parameter names as the column names
-    # if they are in the table
+    # if they are in the table.
     params_to_set = set(params_table.colnames) & set(model.param_names)
     xypos_map.update({param: param for param in params_to_set})
 
     if params_map is not None:
-        # params_map takes precedence over x_name and y_name and
-        # any matching column names in params_table
+        # The params_map input takes precedence over x_name and y_name and any
+        # matching column names in params_table.
         xypos_map.update(params_map)
     params_map = xypos_map
 
@@ -1078,7 +1078,7 @@ def _get_output_unit(model, params_table, params_map):
 
     # Only the units are used, so ignore floating-point errors from
     # parameter values that are invalid for the model (e.g., an
-    # ellipticity of 1)
+    # ellipticity of 1).
     with np.errstate(all='ignore'):
         result = model(0, 0)
     if isinstance(result, u.Quantity):
@@ -1151,7 +1151,7 @@ def _iter_sources(model, params_table, params_map, local_bkg, *,
         params = {key: source[param] for key, param in params_map.items()}
 
         # Skip sources that have any nonfinite parameter or local
-        # background value
+        # background value.
         if (not all(np.isfinite(value) for value in params.values())
                 or (local_bkg is not None
                     and not np.isfinite(local_bkg[i]))):
@@ -1176,7 +1176,7 @@ def _iter_sources(model, params_table, params_map, local_bkg, *,
             mod_shape = model_shape[i]
         elif model_shape is None:
             # The bounding box size generally depends on model
-            # parameters, so needs to be calculated for each source
+            # parameters, so needs to be calculated for each source.
             mod_shape = _model_shape_from_bbox(model, bbox_factor=bbox_factor)
         else:
             mod_shape = model_shape
