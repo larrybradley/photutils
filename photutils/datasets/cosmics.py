@@ -15,20 +15,34 @@ def make_cosmic_ray_image1(*, shape=(512, 512), num_cr=15,
                            width=0.5,
                            seed=None):
     """
-    Generates a 2D image containing synthetic trailed cosmic rays.
+    Make a 2D image containing simulated cosmic ray tracks.
 
     Parameters
     ----------
-        shape (tuple): The (height, width) of the output image.
-        num_cr (int): Number of cosmic rays to generate.
-        intensity_range (tuple): Min and Max brightness of the CRs.
-        length_range (tuple): Min and Max length of the CR trails in pixels.
-        width (float): The 'blur' or diffusion of the CR (typical range 0.4 - 1.0).
-        seed (int/None): Seed for the random number generator for reproducibility.
+    shape : 2-tuple of int, optional
+        The shape ``(ny, nx)`` of the output image.
+
+    num_cr : int, optional
+        The number of cosmic rays to generate.
+
+    intensity_range : 2-tuple of float, optional
+        The minimum and maximum brightness of the cosmic rays.
+
+    length_range : 2-tuple of float, optional
+        The minimum and maximum length of the tracks in pixels.
+
+    width : float, optional
+        The standard deviation of the charge diffusion in pixels.
+        Typical values are 0.4 to 1.0.
+
+    seed : int, optional
+        A seed to initialize the `numpy.random.BitGenerator`. If `None`,
+        then fresh, unpredictable entropy will be pulled from the OS.
 
     Returns
     -------
-        numpy.ndarray: A 2D array (float32) containing only the cosmic rays.
+    result : 2D `~numpy.ndarray`
+        An image containing only the cosmic rays.
     """
     # Initialize the modern NumPy random generator
     rng = np.random.default_rng(seed=seed)
@@ -52,7 +66,8 @@ def make_cosmic_ray_image1(*, shape=(512, 512), num_cr=15,
 
         # 4. Draw anti-aliased line
         # Use line_aa for smooth, sub-pixel accurate tracks
-        rr, cc, val = line_aa(int(start_r), int(start_c), int(end_r), int(end_c))
+        rr, cc, val = line_aa(int(start_r), int(start_c), int(end_r),
+                              int(end_c))
 
         # Filter coordinates that fall outside the image frame
         mask = (rr >= 0) & (rr < h) & (cc >= 0) & (cc < w)
@@ -83,18 +98,32 @@ def draw_cosmic_ray(
 
     Parameters
     ----------
-    img : 2D numpy array (modified in place)
-    start : (row, col)
+    shape : 2-tuple of int
+        The shape ``(ny, nx)`` of the output image.
+
+    start : 2-tuple of float
+        The ``(row, column)`` position of the start of the track.
+
     angle_rad : float
-        Angle CCW from +x axis
+        The track angle in radians, counterclockwise from the +x axis.
+
     length : float
-        Track length in pixels
+        The track length in pixels.
+
     total_flux : float
-        Total deposited signal
-    sigma : float
-        Gaussian width in pixels (controls thickness)
-    oversample : int
-        Sub-pixel sampling factor
+        The total deposited signal.
+
+    sigma : float, optional
+        The Gaussian standard deviation in pixels, which sets the track
+        thickness.
+
+    oversample : int, optional
+        The number of samples per pixel along the track.
+
+    Returns
+    -------
+    result : 2D `~numpy.ndarray`
+        An image containing the cosmic ray track.
     """
     img = np.zeros(shape)
     h, w = shape
@@ -117,7 +146,7 @@ def draw_cosmic_ray(
     # Kernel half-size (3-sigma)
     k = int(np.ceil(3 * sigma))
 
-    for r, c in zip(rows, cols):
+    for r, c in zip(rows, cols, strict=True):
         rr = int(np.floor(r))
         cc = int(np.floor(c))
 
