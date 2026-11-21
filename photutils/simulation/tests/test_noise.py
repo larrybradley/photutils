@@ -131,7 +131,7 @@ def test_kernel_stddev():
     assert_allclose(np.mean(image), 1.0, atol=0.1)
 
     # The outermost two-pixel ring keeps the full standard deviation,
-    # which fails if the edges are convolved with zero padding
+    # which fails if the edges are convolved with zero padding.
     ring = np.ones(image.shape, dtype=bool)
     ring[2:-2, 2:-2] = False
     assert_allclose(np.std(image[ring]), 3.0, rtol=0.08)
