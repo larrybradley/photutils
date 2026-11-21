@@ -14,7 +14,7 @@ from photutils.datasets import make_4gaussians_image, make_100gaussians_image
 from photutils.utils._overlap import overlap_slices
 
 # These tests cover the deprecated functions, so the deprecation
-# warning is ignored
+# warning is ignored.
 pytestmark = pytest.mark.filterwarnings(
     'ignore:The .* function was deprecated in version 3.2')
 
