@@ -63,7 +63,7 @@ def test_concurrent_image_depth_shared_instance(shared_depth, depth_inputs):
         result = depth(data, mask)
     assert_equal(result, expected)
 
-    # The result attributes always reflect a single completed call
+    # The result attributes always reflect a single completed call.
     assert len(depth.fluxes) == N_DEPTH_ITERS
     assert len(depth.apertures) == N_DEPTH_ITERS
     assert len(depth.flux_limits) == N_DEPTH_ITERS
