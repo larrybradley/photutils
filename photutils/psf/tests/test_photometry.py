@@ -3428,7 +3428,7 @@ def test_fitter_kwargs(test_data):
         assert kwargs['inplace'] is True
     assert 'fitter_kwargs' in repr(psfphot)
 
-    # A loose tolerance must still give nearly the same results
+    # A loose tolerance must still give nearly the same results.
     psfphot_default = PSFPhotometry(psf_model, fit_shape, finder=finder,
                                     aperture_radius=4)
     phot_default = psfphot_default(data, error=error)
