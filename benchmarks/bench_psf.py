@@ -218,9 +218,9 @@ def make_scene(psf_model, shape, n_sources, *, flux_range=(100, 1000),
     params : `~astropy.table.Table`
         The true source parameters (``x_0``, ``y_0``, and ``flux``).
     """
-    # make_psf_model_image rejects the point-evaluated *PSF models, so
-    # the scene is built with make_model_image, which has no such check.
-    # A point-evaluated model is integrated over each pixel so that the
+    # The make_psf_model_image function rejects the point-evaluated *PSF
+    # models, so the scene is built with make_model_image, which has no such
+    # check. A point-evaluated model is integrated over each pixel so that the
     # pixel values are physical.
     x_name, y_name, flux_name = _get_psf_model_main_params(psf_model)
     n_nodes = None

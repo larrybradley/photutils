@@ -136,7 +136,7 @@ def test_make_model_image_units():
     assert image.shape == shape
     assert isinstance(image, u.Quantity)
     assert image.unit == unit
-    assert model.flux == 1.0  # Default flux (unchanged)
+    assert model.flux == 1.0  # default flux (unchanged)
 
     params['local_bkg'] = [0.1, 0.2, 0.3] * unit
     image = make_model_image(shape, model, params, model_shape=model_shape)
@@ -166,13 +166,13 @@ def test_make_model_image_units_no_overlap():
     assert image.shape == shape
     assert isinstance(image, u.Quantity)
     assert image.unit == unit
-    assert model.flux == 1.0  # Default flux (unchanged)
+    assert model.flux == 1.0  # default flux (unchanged)
 
     params['flux'] = [2, 3]
     image = make_model_image(shape, model, params)
     assert image.shape == shape
     assert not isinstance(image, u.Quantity)
-    assert model.flux == 1.0  # Default flux (unchanged)
+    assert model.flux == 1.0  # default flux (unchanged)
 
 
 def test_make_model_image_units_no_sources_rendered():
@@ -742,7 +742,7 @@ def test_convolved_off_image():
     assert 0 < image.sum() < 1
     assert_array_equal(image[:, 5:], 0)
 
-    # A source centered on the image edge is trimmed to half its flux
+    # A source centered on the image edge is trimmed to half its flux.
     params['x_0'] = [-0.5]
     image = make_convolved_model_image(shape, source, params, psf_model,
                                        **kwargs)

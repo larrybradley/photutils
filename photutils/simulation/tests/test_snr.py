@@ -288,7 +288,7 @@ def test_optimal_snr_bad_error_pixels(kwargs):
     assert np.isfinite(result[0])
     assert_allclose(result[0], expected, rtol=1e-12)
 
-    # A source whose pixels are all excluded cannot be measured
+    # A source whose pixels are all excluded cannot be measured.
     error[:] = 0.0
     assert np.all(np.isnan(optimal_snr(model, params, error, **kwargs)))
 
