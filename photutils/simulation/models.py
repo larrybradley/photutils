@@ -154,7 +154,7 @@ class SersicSource(Fittable2DModel):
         super().__init__(flux=flux, x_0=x_0, y_0=y_0, r_eff=r_eff, n=n,
                          ellip=ellip, theta=theta, **kwargs)
 
-    def bounding_box(self, factor=10):
+    def bounding_box(self, *, factor=10):
         """
         Calculate a square bounding box centered on the profile.
 
