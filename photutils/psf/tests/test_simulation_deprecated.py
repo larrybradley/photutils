@@ -12,7 +12,7 @@ import photutils.simulation
 from photutils.psf import CircularGaussianPRF, make_psf_model_image
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
-# The warning itself is tested here, so it must not be an error
+# The warning itself is tested here, so it must not be an error.
 pytestmark = pytest.mark.filterwarnings(
     'ignore:The .* function was deprecated in version 3.2')
 
@@ -34,7 +34,7 @@ def test_psf_make_psf_model_image_deprecated():
 
 def test_one_warning_per_call():
     # Set the filters here so the test does not depend on the pytest
-    # configuration
+    # configuration.
     model = CircularGaussianPRF(fwhm=2.7)
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter('always')
