@@ -22,7 +22,7 @@ STARS = ((30.3, 40.7, 800.0), (80.6, 70.2, 300.0), (60.0, 20.5, 400.0),
          (100.2, 30.1, 1500.0), (1.2, 60.0, 600.0))
 
 
-def make_psf_image(xcen, ycen, flux, shape=SHAPE):
+def make_psf_image(xcen, ycen, flux, *, shape=SHAPE):
     yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
     return (flux / (2.0 * np.pi * SIGMA**2)
             * np.exp(-((xx - xcen)**2 + (yy - ycen)**2) / (2.0 * SIGMA**2)))
