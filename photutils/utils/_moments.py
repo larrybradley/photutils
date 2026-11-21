@@ -580,7 +580,7 @@ def pixel_to_sky_covariance(wcs, pixel_covariance, xycen):
             & np.all(np.isfinite(pixel_covariance), axis=(1, 2)))
 
     # The positions are evaluated with the gwcs bounding box applied so
-    # that the matrices are NaN wherever pixel_to_world returns NaN
+    # that the matrices are NaN wherever pixel_to_world returns NaN.
     low_level_wcs = _low_level_wcs(wcs)
     if np.any(good) and _is_gwcs(low_level_wcs):
         world = low_level_wcs.pixel_to_world_values(xycen[good, 0],
@@ -592,7 +592,7 @@ def pixel_to_sky_covariance(wcs, pixel_covariance, xycen):
                                              xycen[good, 1])
         # The stacked matrix product of the Jacobian, the pixel
         # covariance, and the Jacobian transpose for each source is the
-        # sky covariance matrix in the local tangent plane
+        # sky covariance matrix in the local tangent plane.
         sky_covariance[good] = (jac @ pixel_covariance[good]
                                 @ jac.transpose(0, 2, 1))
 

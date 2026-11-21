@@ -2496,7 +2496,7 @@ class TestSkyOrientation:
         apstats = self._elongated_source_stats(30.0, gwcs)
         assert np.isfinite(apstats.sky_orientation[0])
 
-        # The source centroid is at x = 15.2
+        # The source centroid is at x = 15.2.
         gwcs.bounding_box = ((-0.5, 14.5), (-0.5, 30.5))
         apstats = self._elongated_source_stats(30.0, gwcs)
         assert np.isnan(apstats.sky_centroid[0].ra)

@@ -185,7 +185,7 @@ def _pixel_to_world_radians(wcs, x, y):
     low_level_wcs = _low_level_wcs(wcs)
 
     # The check comes before the transform so that an invalid WCS is
-    # rejected without evaluating it
+    # rejected without evaluating it.
     lon_idx, lat_idx = get_celestial_axis_indices(low_level_wcs)
     units = low_level_wcs.world_axis_units
 

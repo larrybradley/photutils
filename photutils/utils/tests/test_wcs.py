@@ -601,7 +601,7 @@ class TestPixelToSkyErrors:
             assert np.all(np.isnan(err[[1, 2, 4]]))
 
     def test_outside_projection(self):
-        # An all-sky Aitoff map has corners outside the projection
+        # An all-sky Aitoff map has corners outside the projection.
         wcs = _make_allsky_wcs('AIT')
         east_err, north_err = pixel_to_sky_errors(wcs, [0.0, 180.0],
                                                   [0.0, 90.0], 0.1, 0.1)
@@ -643,8 +643,8 @@ class TestPixelToSkyErrors:
         assert np.all(np.isnan(east_err[outside]))
         assert np.all(np.isnan(north_err[outside]))
 
-        # make_gwcs has a uniform 0.1 arcsec pixel scale. It is rotated,
-        # so only the total error is independent of the orientation.
+        # The make_gwcs WCS has a uniform 0.1 arcsec pixel scale. It is
+        # rotated, so only the total error is independent of the orientation.
         total = np.hypot(east_err[~outside], north_err[~outside])
         assert_allclose(total.to_value(u.arcsec), 0.1 * np.hypot(0.1, 0.2),
                         rtol=1e-6)

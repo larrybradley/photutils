@@ -4938,7 +4938,7 @@ def test_sky_centroid_err_matches_pixel_to_sky_errors(prefix, wcs_type):
     xy_cov = pix_cov[:, 0, 1]
 
     # The sources must have correlated x and y errors for the test to
-    # check that the covariance is used
+    # check that the covariance is used.
     finite = np.isfinite(xy_cov)
     assert np.count_nonzero(finite) > 10
     assert np.any(np.abs(xy_cov[finite])

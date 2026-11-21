@@ -1147,7 +1147,7 @@ def test_wcs(mode):
     with pytest.raises(ValueError, match=match):
         psfphot(nddata, init_params=init_params, wcs=wcs)
 
-    # A non-celestial NDData WCS is ignored
+    # A non-celestial NDData WCS is ignored.
     linear_wcs = WCS(naxis=2)
     linear_wcs.wcs.ctype = ['LINEAR', 'LINEAR']
     psfphot = IterativePSFPhotometry(

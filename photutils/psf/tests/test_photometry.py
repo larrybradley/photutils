@@ -3763,7 +3763,7 @@ class TestSkyColumns:
         assert np.all(np.isfinite(phot['sky_centroid_ra_err']))
 
         # The x-y covariance changes the sky errors for a WCS whose
-        # axes are rotated with respect to the pixel axes
+        # axes are rotated with respect to the pixel axes.
         ra_err, dec_err = pixel_to_sky_errors(
             wcs, phot['x_fit'], phot['y_fit'], phot['x_err'], phot['y_err'])
         assert np.all(np.abs(phot['sky_centroid_ra_err'] / ra_err - 1)
@@ -3846,7 +3846,7 @@ class TestSkyColumns:
             assert np.isnan(phot[colname][-1])
         assert np.isnan(phot['sky_centroid'][-1].ra.deg)
 
-        # Fixed positions have a sky position but no sky errors
+        # Fixed positions have a sky position but no sky errors.
         psf_model.x_0.fixed = True
         psfphot = PSFPhotometry(psf_model, (5, 5))
         phot = psfphot(data, error=error, init_params=init_params[:-1],
@@ -3862,7 +3862,7 @@ class TestSkyColumns:
         exception.
         """
         def mock_fitter(model, *args, **kwargs):  # noqa: ARG001
-            # The fitted parameters are flux, x_0, and y_0
+            # The fitted parameters are flux, x_0, and y_0.
             param_cov = np.array([[1.0, 0.0, 0.0],
                                   [0.0, 0.01, 0.02],
                                   [0.0, 0.02, 0.01]])
@@ -3891,7 +3891,7 @@ class TestSkyColumns:
         wcs = make_rotated_wcs()
         phot = psfphot(data, error=error, init_params=init_params, wcs=wcs)
         # The table metadata has nested dictionaries that cannot be
-        # written to a FITS header
+        # written to a FITS header.
         phot.meta.clear()
         filename = tmp_path / f'psf_results.{fmt.split(".")[-1]}'
         phot.write(filename, format=fmt)
