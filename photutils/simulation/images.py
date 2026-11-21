@@ -531,7 +531,7 @@ def make_psf_model_image(shape, psf_model, n_sources, *, model_shape=None,
     other_params = {}
     if kwargs:
         # Include only kwargs that are model parameters, but not the
-        # x and y position parameters
+        # x and y position parameters.
         for key, val in kwargs.items():
             param = key
             if key == 'flux' and 'flux' not in psf_model.param_names:
