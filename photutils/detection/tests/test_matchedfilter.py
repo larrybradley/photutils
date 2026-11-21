@@ -64,7 +64,7 @@ class TestMatchedFilterStarFinder:
         # Exclude the star that is truncated by the border
         inside = truth[:, 0] > 5
         # The position uncertainty of a Gaussian star along each axis
-        # is sqrt(2) * sigma / snr
+        # is sqrt(2) * sigma / snr.
         pos_err = np.sqrt(2.0) * SIGMA / tbl['snr']
         xpull = (tbl['x_centroid'] - truth[:, 0]) / pos_err
         ypull = (tbl['y_centroid'] - truth[:, 1]) / pos_err
@@ -78,7 +78,7 @@ class TestMatchedFilterStarFinder:
         if not local_bkg:
             assert_equal(tbl['local_bkg'], 0.0)
 
-        # The truncated star is found near its true position
+        # The truncated star is found near its true position.
         assert_allclose(tbl['x_centroid'][~inside], 1.2, atol=0.5)
         assert_allclose(tbl['flux'][~inside], 600.0, rtol=0.2)
 
@@ -337,7 +337,7 @@ class TestMatchedFilterStarFinder:
         tbl0 = MatchedFilterStarFinder(5.0, kernel)(data, error=NOISE)
         finder = MatchedFilterStarFinder(5.0, kernel, error_scale=2.0)
         tbl1 = finder(data, error=NOISE)
-        # Only the stars whose S/N is still above the threshold are found
+        # Only the stars whose S/N is still above the threshold are found.
         tbl0 = tbl0[tbl0['snr'] > 2.0 * 5.0]
         assert len(tbl1) == len(tbl0)
         tbl0.sort('y_centroid')
@@ -387,7 +387,7 @@ class TestMatchedFilterStarFinder:
         tbl0 = MatchedFilterStarFinder(5.0, kernel)(data, error=NOISE)
         finder = MatchedFilterStarFinder(5.0, kernel,
                                          error_scale='empirical')
-        # The S/N is affected within half the kernel size of the sources
+        # The S/N is affected within half the kernel size of the sources.
         source_mask[:, :128] = True
         tbl1 = finder(data, error=NOISE, source_mask=source_mask)
         tbl2 = finder(data, error=NOISE)
