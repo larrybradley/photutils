@@ -736,11 +736,11 @@ class TestDAOStarFinder:
                                sharpness_range=(-np.inf, np.inf),
                                roundness_range=(-np.inf, np.inf))
 
-        # Without mask the NaN propagates into cutout_data
+        # Without mask the NaN propagates into cutout_data.
         cat_nomask = finder._get_raw_catalog(data_nan)
         assert not np.all(np.isfinite(cat_nomask.cutout_data))
 
-        # With mask the NaN pixel is zeroed in cutout_data
+        # With mask the NaN pixel is zeroed in cutout_data.
         cat = finder._get_raw_catalog(data_nan, mask=mask)
         assert cat.mask is not None
         assert cat.mask_cutouts is not None
