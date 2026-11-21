@@ -135,7 +135,7 @@ def test_concurrent_background2d_construction(bkg2d_reference, bkg2d_kwargs,
     assert_equal(result[0], bkg2d_reference.background_mesh)
     assert_equal(result[1], bkg2d_reference.background_rms_mesh)
     # The multithreaded full-size interpolation is identical up to
-    # floating-point rounding
+    # floating-point rounding.
     assert_allclose(result[2], bkg2d_reference.background)
     assert_allclose(result[3], bkg2d_reference.background_rms)
     assert_equal(data, data_orig)
