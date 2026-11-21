@@ -3405,7 +3405,7 @@ def test_fitter_kwargs(test_data):
     calls = []
 
     class RecordingFitter(TRFLSQFitter):
-        def __call__(self, model, x, y, z=None, weights=None, maxiter=100,
+        def __call__(self, model, x, y, z, *, weights=None, maxiter=100,
                      **kwargs):
             calls.append({'maxiter': maxiter, **kwargs})
             return super().__call__(model, x, y, z, weights=weights,
@@ -3448,7 +3448,7 @@ def test_fitter_kwargs_n_threads(test_data):
     calls = []
 
     class RecordingFitter(TRFLSQFitter):
-        def __call__(self, model, x, y, z=None, weights=None, maxiter=100,
+        def __call__(self, model, x, y, z, *, weights=None, maxiter=100,
                      **kwargs):
             calls.append(kwargs)
             return super().__call__(model, x, y, z, weights=weights,
