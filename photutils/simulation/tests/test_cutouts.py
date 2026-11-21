@@ -216,7 +216,7 @@ def test_core_refinement_sub_pixel_cells(center):
     result = render_cells(model, x, y, x_0, y_0, cell_size=size, n_nodes=4)
     reference = reference_render(model, x, y, x_0, y_0, cell_size=size)
     assert np.abs(result - reference).max() / reference.max() < 1e-3
-    # Refinement leaves cells outside the core unchanged
+    # Refinement leaves cells outside the core unchanged.
     outside = ((np.abs(x - np.floor(x_0 + 0.5)) >= 1.5)
                | (np.abs(y - np.floor(y_0 + 0.5)) >= 1.5))
     assert_array_equal(result[outside],
@@ -245,7 +245,7 @@ def test_core_clipped_at_edge():
     result = render_cells(model, x, y, x_0, y_0, n_nodes=4)
     reference = reference_render(model, x, y, x_0, y_0)
     assert np.abs(result - reference).max() / reference.max() < 1e-3
-    # Refinement leaves cells outside the core unchanged
+    # Refinement leaves cells outside the core unchanged.
     outside = (x >= 1.5) | (y >= 1.5)
     assert_array_equal(result[outside],
                        integrate_cells(model, x, y, 1.0, 4)[outside])
