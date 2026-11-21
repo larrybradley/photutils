@@ -669,8 +669,8 @@ class TestIRAFStarFinder:
         mask = np.zeros(data_nan.shape, dtype=bool)
         mask[18, :] = True
 
-        # Use xycoords to bypass convolution-based source finding;
-        # disable sharpness/roundness bounds so only finiteness matters.
+        # Use xycoords to bypass convolution-based source finding.
+        # Disable sharpness/roundness bounds so only finiteness matters.
         xycoords = np.array([[20, 20]])
         finder = IRAFStarFinder(threshold=0.1, fwhm=fwhm,
                                 xycoords=xycoords,

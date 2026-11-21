@@ -568,7 +568,7 @@ class _IRAFStarFinderCatalog(StarFinderCatalogBase):
                     - cutout_conv[:, ycen, xcen])
 
         if self.mask_cutouts is not None:
-            # Combine kernel sky mask with user mask: exclude
+            # Combine kernel sky mask with user mask to exclude
             # user-masked pixels from the sky calculation.
             sky_valid = skymask[np.newaxis, :, :] & ~self.mask_cutouts
             n_sky = np.count_nonzero(sky_valid, axis=(1, 2))
