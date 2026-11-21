@@ -79,7 +79,7 @@ def test_examples_pinned(func, noise, shape, total, peak, center):
     assert_allclose(data[shape[0] // 2, shape[1] // 2], center, rtol=1e-12)
 
 
-def _reference_image(filename, shape, bbox_factor=None):
+def _reference_image(filename, shape, *, bbox_factor=None):
     """
     Make a noiseless example image independently of the library code.
     """
