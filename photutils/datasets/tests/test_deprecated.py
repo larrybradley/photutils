@@ -16,7 +16,7 @@ import photutils.simulation
 from photutils.utils._optional_deps import HAS_GWCS
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
-# The warning itself is tested here, so it must not be an error
+# The warning itself is tested here, so it must not be an error.
 pytestmark = pytest.mark.filterwarnings(
     'ignore:The .* function was deprecated in version 3.2')
 
@@ -88,7 +88,7 @@ def test_deprecated_same_results():
 
 def test_one_warning_per_call():
     # Set the filters here so the test does not depend on the pytest
-    # configuration
+    # configuration.
     with warnings.catch_warnings(record=True) as record:
         warnings.simplefilter('always')
         photutils.datasets.make_4gaussians_image()
@@ -98,6 +98,7 @@ def test_one_warning_per_call():
 
 
 def test_old_submodule_paths():
+    # Importing from the old submodule path is part of this test.
     from photutils.datasets.images import make_model_image
 
     with pytest.warns(PhotutilsDeprecationWarning,

@@ -11,8 +11,8 @@ import pytest
 
 from photutils import simulation
 
-# photutils.simulation defines no package-level __all__, so collect the
-# public callables defined in its submodules
+# The photutils.simulation package defines no package-level __all__, so collect
+# the public callables defined in its submodules.
 PUBLIC_FUNCTIONS = sorted(
     name for name in dir(simulation)
     if (not name.startswith('_')
