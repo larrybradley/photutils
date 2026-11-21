@@ -195,7 +195,7 @@ class TestMatchedFilter:
     @pytest.fixture
     def kernel(self):
         # An asymmetric kernel distinguishes correlation from
-        # convolution
+        # convolution.
         yy, xx = np.mgrid[-3:4, -2:3]
         kernel = np.exp(-((xx - 0.7)**2 / 2.0 + (yy + 0.4)**2 / 5.0))
         return kernel / kernel.sum()
@@ -216,7 +216,7 @@ class TestMatchedFilter:
                         2.5 * np.sqrt(np.sum(kernel**2)))
 
         # An array of errors and an unnormalized kernel give the same
-        # result
+        # result.
         error = np.full(data.shape, 2.5)
         filtered2, filtered_err2 = matched_filter(data, 7.0 * kernel, error)
         assert_allclose(filtered2, filtered, atol=1.0e-12)
@@ -264,13 +264,13 @@ class TestMatchedFilter:
             assert_allclose(result[1], result0[1])
         assert np.max(result0[0]) < 20.0
 
-        # Excluding pixels increases the uncertainty
+        # Excluding pixels increases the uncertainty.
         _, filtered_err = matched_filter(data, kernel, 1.0)
         assert np.all(result0[1] > 0.999999 * filtered_err)
         assert np.any(result0[1] > 1.1 * filtered_err)
 
         # The filtered value at the center of a source with the shape
-        # of the kernel does not depend on the excluded pixels
+        # of the kernel does not depend on the excluded pixels.
         source = np.zeros(shape)
         source[10:17, 20:25] = 4.0 * kernel
         source_bad = source.copy()
