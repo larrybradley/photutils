@@ -278,7 +278,7 @@ def render_cells(model, x, y, x_0, y_0, *, cell_size=1.0, n_nodes):
         return result
 
     # The tensor product of the per-axis pieces gives the pieces of each
-    # core cell
+    # core cell.
     x_nodes, x_weights = core_nodes(x[in_core], x_0, cell_size, n_nodes)
     y_nodes, y_weights = core_nodes(y[in_core], y_0, cell_size, n_nodes)
     xx, yy = np.broadcast_arrays(x_nodes[:, None, :], y_nodes[:, :, None])
