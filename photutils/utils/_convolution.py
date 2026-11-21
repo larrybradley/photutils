@@ -155,7 +155,7 @@ optional
                            cval=fill_value)
         # Use cval=1 for the validity convolution so that border pixels
         # (which contribute known fill_value, not missing data) are
-        # not treated as invalid
+        # not treated as invalid.
         den = ndi_convolve(valid, kernel_pos, mode=mode, cval=1.0)
         good = den > 0
         result[good] += sum_pos * num[good] / den[good]
@@ -165,8 +165,8 @@ optional
         num = ndi_convolve(data_filled, kernel_neg, mode=mode,
                            cval=fill_value)
         den = ndi_convolve(valid, kernel_neg, mode=mode, cval=1.0)
-        # den values are <= 0 (negative kernel weights on positive
-        # validity values), so valid regions have den < 0
+        # The den values are <= 0 (negative kernel weights on positive validity
+        # values), so valid regions have den < 0.
         good = den < 0
         result[good] += sum_neg * num[good] / den[good]
 
