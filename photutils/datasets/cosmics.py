@@ -9,7 +9,7 @@ from scipy.ndimage import gaussian_filter
 from skimage.draw import line_aa
 
 
-def make_cosmic_ray_image1(shape=(512, 512), num_cr=15,
+def make_cosmic_ray_image1(*, shape=(512, 512), num_cr=15,
                            intensity_range=(500, 2000),
                            length_range=(5, 30),
                            width=0.5,
@@ -74,6 +74,7 @@ def draw_cosmic_ray(
     angle_rad,
     length,
     total_flux,
+    *,
     sigma=0.5,
     oversample=10,
 ):
