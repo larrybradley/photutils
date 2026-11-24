@@ -460,84 +460,102 @@ defined above:
     fig.tight_layout()
 
 
-Matching Spitzer IRAC PSFs
---------------------------
+Matching Diffraction-Limited PSFs
+---------------------------------
 
-For this example, let's generate a matching kernel to go
-from the Spitzer/IRAC channel 1 (3.6 microns) PSF to the
-channel 4 (8.0 microns) PSF. We load the PSF images from the
-`photutils-datasets <https://github.com/astropy/photutils-datasets>`_
-repository using :func:`astropy.io.fits.getdata`, which downloads and
-caches the remote files::
+For this example, let's generate a matching kernel between the PSFs of
+a diffraction-limited telescope at two wavelengths, 3.6 and 8.0 microns
+(the wavelengths of the Spitzer/IRAC channels 1 and 4). The PSF of a
+telescope with an unobstructed circular aperture is an Airy disk, whose
+radius is proportional to the wavelength. We make the PSFs with the
+:class:`~photutils.psf.AiryDiskPRF` model, which integrates the Airy
+disk over the pixels. The radius of the first dark ring is 4 pixels at
+3.6 microns and 8.9 pixels at 8.0 microns. PSFs that are measured from
+data, e.g., an ePSF built from stars, contain noise, so we also add a
+small amount of Gaussian noise to each PSF. Finally, we normalize each
+PSF to unit sum::
 
-    >>> from astropy.io import fits
-    >>> url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-    ...        'data/irac_ch{}_flight.fits')
-    >>> ch1_psf = fits.getdata(url.format(1))  # doctest: +REMOTE_DATA
-    >>> ch4_psf = fits.getdata(url.format(4))  # doctest: +REMOTE_DATA
+    >>> from photutils.datasets import make_noise_image
+    >>> from photutils.psf import AiryDiskPRF
+    >>> yy, xx = np.mgrid[0:81, 0:81]
+    >>> source_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0)
+    >>> target_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0 * 8.0 / 3.6)
+    >>> source_psf = source_model(xx, yy)
+    >>> target_psf = target_model(xx, yy)
+    >>> source_psf += make_noise_image(source_psf.shape,
+    ...                                distribution='gaussian', mean=0.0,
+    ...                                stddev=1.0e-5, seed=0)
+    >>> target_psf += make_noise_image(target_psf.shape,
+    ...                                distribution='gaussian', mean=0.0,
+    ...                                stddev=1.0e-5, seed=1)
+    >>> source_psf /= source_psf.sum()
+    >>> target_psf /= target_psf.sum()
 
 Let's display the images:
 
 .. plot::
 
     import matplotlib.pyplot as plt
-    from astropy.io import fits
+    import numpy as np
     from astropy.visualization import SimpleNorm
+    from photutils.datasets import make_noise_image
+    from photutils.psf import AiryDiskPRF
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/irac_ch{}_flight.fits')
-    ch1_psf = fits.getdata(url.format(1))
-    ch4_psf = fits.getdata(url.format(4))
+    yy, xx = np.mgrid[0:81, 0:81]
+    source_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0)
+    target_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0 * 8.0 / 3.6)
+    source_psf = source_model(xx, yy)
+    target_psf = target_model(xx, yy)
+    source_psf += make_noise_image(source_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=0)
+    target_psf += make_noise_image(target_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=1)
+    source_psf /= source_psf.sum()
+    target_psf /= target_psf.sum()
 
     fig, ax = plt.subplots(ncols=2, figsize=(9, 4))
 
     snorm = SimpleNorm('log', log_a=1000)
-    snorm.imshow(ch1_psf, ax=ax[0], origin='lower')
-    snorm.imshow(ch4_psf, ax=ax[1], origin='lower')
-    ax[0].set_title('IRAC channel 1 PSF')
-    ax[1].set_title('IRAC channel 4 PSF')
+    snorm.imshow(source_psf, ax=ax[0], origin='lower')
+    snorm.imshow(target_psf, ax=ax[1], origin='lower')
+    ax[0].set_title('Source PSF (3.6 microns)')
+    ax[1].set_title('Target PSF (8.0 microns)')
 
     fig.tight_layout()
 
-Note that these Spitzer/IRAC channel 1 and 4 PSFs have the same
-shape and pixel scale. If the pixel scales differ, one can use the
+Note that these two PSFs have the same shape and pixel scale. If the
+pixel scales differ, one can use the
 :func:`~photutils.psf_matching.resize_psf` convenience function to
 resample a PSF image. Typically, one would interpolate the
 lower-resolution PSF to the same pixel scale as the higher-resolution
 PSF. The PSFs may then need to be cropped or padded to a common shape.
 
-For real-world PSFs like these, applying a window function is
-recommended for :func:`~photutils.psf_matching.make_kernel` to
-suppress residual high-frequency artifacts. Here we use the
-:class:`~photutils.psf_matching.SplitCosineBellWindow`:
-
-.. doctest-skip::
+For noisy PSFs like these, applying a window function is recommended
+for :func:`~photutils.psf_matching.make_kernel` to suppress residual
+high-frequency artifacts. Here we use the
+:class:`~photutils.psf_matching.SplitCosineBellWindow`::
 
     >>> from photutils.psf_matching import (SplitCosineBellWindow,
     ...                                     make_kernel)
     >>> window = SplitCosineBellWindow(alpha=0.15, beta=0.3)
-    >>> kernel1 = make_kernel(ch1_psf, ch4_psf, window=window,
+    >>> kernel1 = make_kernel(source_psf, target_psf, window=window,
     ...                       regularization=0.0001)
 
 With :func:`~photutils.psf_matching.make_wiener_kernel`, the Wiener
 regularization itself suppresses high-frequency noise, so a window
-function is generally not needed:
-
-.. doctest-skip::
+function is generally not needed::
 
     >>> from photutils.psf_matching import make_wiener_kernel
-    >>> kernel2 = make_wiener_kernel(ch1_psf, ch4_psf,
+    >>> kernel2 = make_wiener_kernel(source_psf, target_psf,
     ...                              regularization=0.0001)
 
 For frequency-dependent regularization using a Laplacian or biharmonic
-penalty operator:
+penalty operator::
 
-.. doctest-skip::
-
-    >>> kernel3 = make_wiener_kernel(ch1_psf, ch4_psf,
+    >>> kernel3 = make_wiener_kernel(source_psf, target_psf,
     ...                              regularization=0.0001,
     ...                              penalty='laplacian')
-    >>> kernel4 = make_wiener_kernel(ch1_psf, ch4_psf,
+    >>> kernel4 = make_wiener_kernel(source_psf, target_psf,
     ...                              regularization=0.0001,
     ...                              penalty='biharmonic')
 
@@ -546,26 +564,35 @@ Let's display the matching kernel results from all methods:
 .. plot::
 
     import matplotlib.pyplot as plt
-    from astropy.io import fits
+    import numpy as np
     from astropy.visualization import SimpleNorm
+    from photutils.datasets import make_noise_image
+    from photutils.psf import AiryDiskPRF
     from photutils.psf_matching import (SplitCosineBellWindow, make_kernel,
                                         make_wiener_kernel)
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/irac_ch{}_flight.fits')
-    ch1_psf = fits.getdata(url.format(1))
-    ch4_psf = fits.getdata(url.format(4))
+    yy, xx = np.mgrid[0:81, 0:81]
+    source_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0)
+    target_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0 * 8.0 / 3.6)
+    source_psf = source_model(xx, yy)
+    target_psf = target_model(xx, yy)
+    source_psf += make_noise_image(source_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=0)
+    target_psf += make_noise_image(target_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=1)
+    source_psf /= source_psf.sum()
+    target_psf /= target_psf.sum()
 
     window = SplitCosineBellWindow(alpha=0.15, beta=0.3)
     regularization = 0.0001
-    kernel1 = make_kernel(ch1_psf, ch4_psf, window=window,
+    kernel1 = make_kernel(source_psf, target_psf, window=window,
                           regularization=regularization)
-    kernel2 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel2 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization)
-    kernel3 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel3 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization,
                                  penalty='laplacian')
-    kernel4 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel4 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization,
                                  penalty='biharmonic')
 
@@ -584,51 +611,60 @@ Let's display the matching kernel results from all methods:
 
     fig.tight_layout()
 
-Let's now convolve the channel 1 PSF with each matching kernel using
+Let's now convolve the source PSF with each matching kernel using
 `scipy.signal.fftconvolve` and compare the PSF-matched results with the
-channel 4 PSF:
+target PSF:
 
 .. plot::
 
     import matplotlib.pyplot as plt
-    from astropy.io import fits
+    import numpy as np
     from astropy.visualization import SimpleNorm
+    from photutils.datasets import make_noise_image
+    from photutils.psf import AiryDiskPRF
     from photutils.psf_matching import (SplitCosineBellWindow, make_kernel,
                                         make_wiener_kernel)
     from scipy.signal import fftconvolve
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/irac_ch{}_flight.fits')
-    ch1_psf = fits.getdata(url.format(1))
-    ch4_psf = fits.getdata(url.format(4))
+    yy, xx = np.mgrid[0:81, 0:81]
+    source_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0)
+    target_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0 * 8.0 / 3.6)
+    source_psf = source_model(xx, yy)
+    target_psf = target_model(xx, yy)
+    source_psf += make_noise_image(source_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=0)
+    target_psf += make_noise_image(target_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=1)
+    source_psf /= source_psf.sum()
+    target_psf /= target_psf.sum()
 
     window = SplitCosineBellWindow(alpha=0.15, beta=0.3)
     regularization = 0.0001
-    kernel1 = make_kernel(ch1_psf, ch4_psf, window=window,
+    kernel1 = make_kernel(source_psf, target_psf, window=window,
                           regularization=regularization)
-    kernel2 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel2 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization)
-    kernel3 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel3 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization,
                                  penalty='laplacian')
-    kernel4 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel4 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization,
                                  penalty='biharmonic')
 
-    matched1 = fftconvolve(ch1_psf, kernel1, mode='same')
-    matched2 = fftconvolve(ch1_psf, kernel2, mode='same')
-    matched3 = fftconvolve(ch1_psf, kernel3, mode='same')
-    matched4 = fftconvolve(ch1_psf, kernel4, mode='same')
+    matched1 = fftconvolve(source_psf, kernel1, mode='same')
+    matched2 = fftconvolve(source_psf, kernel2, mode='same')
+    matched3 = fftconvolve(source_psf, kernel3, mode='same')
+    matched4 = fftconvolve(source_psf, kernel4, mode='same')
 
     snorm = SimpleNorm('log', log_a=1000)
 
-    titles = ['Channel 4 PSF',
+    titles = ['Target PSF',
               'make_kernel',
               'make_wiener_kernel',
               'make_wiener_kernel\n(Laplacian penalty)',
               'make_wiener_kernel\n(biharmonic penalty)']
 
-    images = [ch4_psf, matched1, matched2, matched3, matched4]
+    images = [target_psf, matched1, matched2, matched3, matched4]
 
     fig = plt.figure(figsize=(14, 8))
     gs = fig.add_gridspec(2, 3, width_ratios=[1, 1, 1])
@@ -649,50 +685,58 @@ channel 4 PSF:
         fig.colorbar(axim, ax=ax, fraction=0.046, pad=0.04)
         ax.set_title(title)
 
-    fig.suptitle('Channel 1 PSF-matched to Channel 4',
+    fig.suptitle('Source PSF matched to the target PSF',
                  x=0.666, y=0.98, ha='center', fontsize=16)
 
     fig.tight_layout(rect=[0, 0, 1, 0.98])
 
 Now let's examine the residuals between the PSF-matched results and the
-channel 4 PSF target:
+target PSF:
 
 .. plot::
 
     import matplotlib.pyplot as plt
     import numpy as np
-    from astropy.io import fits
+    from photutils.datasets import make_noise_image
+    from photutils.psf import AiryDiskPRF
     from photutils.psf_matching import (SplitCosineBellWindow, make_kernel,
                                         make_wiener_kernel)
     from scipy.signal import fftconvolve
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/irac_ch{}_flight.fits')
-    ch1_psf = fits.getdata(url.format(1))
-    ch4_psf = fits.getdata(url.format(4))
+    yy, xx = np.mgrid[0:81, 0:81]
+    source_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0)
+    target_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0 * 8.0 / 3.6)
+    source_psf = source_model(xx, yy)
+    target_psf = target_model(xx, yy)
+    source_psf += make_noise_image(source_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=0)
+    target_psf += make_noise_image(target_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=1)
+    source_psf /= source_psf.sum()
+    target_psf /= target_psf.sum()
 
     window = SplitCosineBellWindow(alpha=0.15, beta=0.3)
     regularization = 0.0001
-    kernel1 = make_kernel(ch1_psf, ch4_psf, window=window,
+    kernel1 = make_kernel(source_psf, target_psf, window=window,
                           regularization=regularization)
-    kernel2 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel2 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization)
-    kernel3 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel3 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization,
                                  penalty='laplacian')
-    kernel4 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel4 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization,
                                  penalty='biharmonic')
 
-    matched1 = fftconvolve(ch1_psf, kernel1, mode='same')
-    matched2 = fftconvolve(ch1_psf, kernel2, mode='same')
-    matched3 = fftconvolve(ch1_psf, kernel3, mode='same')
-    matched4 = fftconvolve(ch1_psf, kernel4, mode='same')
+    matched1 = fftconvolve(source_psf, kernel1, mode='same')
+    matched2 = fftconvolve(source_psf, kernel2, mode='same')
+    matched3 = fftconvolve(source_psf, kernel3, mode='same')
+    matched4 = fftconvolve(source_psf, kernel4, mode='same')
 
-    resid1 = matched1 - ch4_psf
-    resid2 = matched2 - ch4_psf
-    resid3 = matched3 - ch4_psf
-    resid4 = matched4 - ch4_psf
+    resid1 = matched1 - target_psf
+    resid2 = matched2 - target_psf
+    resid3 = matched3 - target_psf
+    resid4 = matched4 - target_psf
     vmax = np.abs(
         np.array([resid1, resid2, resid3, resid4])).max()
 
@@ -709,62 +753,70 @@ channel 4 PSF target:
         fig.colorbar(axim, ax=ax)
         ax.set_title(title)
 
-    fig.suptitle('Residuals: PSF-matched minus channel 4 PSF')
+    fig.suptitle('Residuals: PSF-matched minus target PSF')
     fig.tight_layout()
 
 The residuals are small relative to the peak PSF values, confirming that
 all four methods produce good PSF matches.
 
 Finally, let's compare the encircled energies of the PSF-matched
-results with the channel 1 and channel 4 PSFs using the
+results with the source and target PSFs using the
 :class:`~photutils.profiles.CurveOfGrowth` class. A residual subpanel
 immediately below the main panel shows how well each PSF-matched curve
-agrees with the channel 4 target:
+agrees with the target PSF:
 
 .. plot::
 
     import matplotlib.pyplot as plt
     import numpy as np
-    from astropy.io import fits
+    from photutils.datasets import make_noise_image
     from photutils.profiles import CurveOfGrowth
+    from photutils.psf import AiryDiskPRF
     from photutils.psf_matching import (SplitCosineBellWindow, make_kernel,
                                         make_wiener_kernel)
     from scipy.signal import fftconvolve
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/irac_ch{}_flight.fits')
-    ch1_psf = fits.getdata(url.format(1))
-    ch4_psf = fits.getdata(url.format(4))
+    yy, xx = np.mgrid[0:81, 0:81]
+    source_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0)
+    target_model = AiryDiskPRF(x_0=40, y_0=40, radius=4.0 * 8.0 / 3.6)
+    source_psf = source_model(xx, yy)
+    target_psf = target_model(xx, yy)
+    source_psf += make_noise_image(source_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=0)
+    target_psf += make_noise_image(target_psf.shape, distribution='gaussian',
+                                   mean=0.0, stddev=1.0e-5, seed=1)
+    source_psf /= source_psf.sum()
+    target_psf /= target_psf.sum()
 
     window = SplitCosineBellWindow(alpha=0.15, beta=0.3)
     regularization = 0.0001
-    kernel1 = make_kernel(ch1_psf, ch4_psf, window=window,
+    kernel1 = make_kernel(source_psf, target_psf, window=window,
                           regularization=regularization)
-    kernel2 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel2 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization)
-    kernel3 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel3 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization,
                                  penalty='laplacian')
-    kernel4 = make_wiener_kernel(ch1_psf, ch4_psf,
+    kernel4 = make_wiener_kernel(source_psf, target_psf,
                                  regularization=regularization,
                                  penalty='biharmonic')
 
-    matched1 = fftconvolve(ch1_psf, kernel1, mode='same')
-    matched2 = fftconvolve(ch1_psf, kernel2, mode='same')
-    matched3 = fftconvolve(ch1_psf, kernel3, mode='same')
-    matched4 = fftconvolve(ch1_psf, kernel4, mode='same')
+    matched1 = fftconvolve(source_psf, kernel1, mode='same')
+    matched2 = fftconvolve(source_psf, kernel2, mode='same')
+    matched3 = fftconvolve(source_psf, kernel3, mode='same')
+    matched4 = fftconvolve(source_psf, kernel4, mode='same')
 
     xycen = (40.0, 40.0)
     radii = np.arange(1, 40)
 
-    cog_ch1 = CurveOfGrowth(ch1_psf, xycen, radii)
-    cog_ch4 = CurveOfGrowth(ch4_psf, xycen, radii)
+    cog_source = CurveOfGrowth(source_psf, xycen, radii)
+    cog_target = CurveOfGrowth(target_psf, xycen, radii)
     cog_m1 = CurveOfGrowth(matched1, xycen, radii)
     cog_m2 = CurveOfGrowth(matched2, xycen, radii)
     cog_m3 = CurveOfGrowth(matched3, xycen, radii)
     cog_m4 = CurveOfGrowth(matched4, xycen, radii)
 
-    for cog in [cog_ch1, cog_ch4, cog_m1, cog_m2, cog_m3, cog_m4]:
+    for cog in [cog_source, cog_target, cog_m1, cog_m2, cog_m3, cog_m4]:
         cog.normalize()
 
     labels = [
@@ -783,34 +835,34 @@ agrees with the channel 4 target:
     )
 
     # Main panel
-    cog_ch1.plot(ax=ax_top, label='Channel 1 PSF', lw=2,
+    cog_source.plot(ax=ax_top, label='Source PSF', lw=2,
                  color='C0', ls='-')
-    cog_ch4.plot(ax=ax_top, label='Channel 4 PSF', lw=3,
+    cog_target.plot(ax=ax_top, label='Target PSF', lw=3,
                  color='k')
     for cog, label, ls in zip(cogs_matched, labels, ls_list, strict=True):
         cog.plot(ax=ax_top, label=label, lw=2, ls=ls)
     ax_top.set_ylabel('Normalized Encircled Energy')
     ax_top.set_title(
-        'Encircled Energy: Channel 1 & 4 PSFs vs. PSF-matched results')
+        'Encircled Energy: Source and Target PSFs vs. PSF-matched results')
     ax_top.legend(fontsize=9)
     ax_top.set_xlabel('')
 
-    # Residual subpanel (matched - ch4)
+    # Residual subpanel (matched - target)
     for cog, label, ls in zip(cogs_matched, labels, ls_list, strict=True):
-        resid = cog.profile - cog_ch4.profile
+        resid = cog.profile - cog_target.profile
         ax_bot.plot(cog.radius, resid, lw=2, ls=ls, label=label)
     ax_bot.axhline(0, color='k', lw=1, ls='-')
     ax_bot.set_xlabel('Radius (pixels)')
     ax_bot.set_ylabel('Residual')
-    ax_bot.set_title('Matched $-$ Channel 4')
+    ax_bot.set_title('Matched $-$ Target')
 
     fig.tight_layout()
 
 The encircled energy curves for the PSF-matched results closely track
-the channel 4 PSF, confirming that the PSF matching has been performed
+the target PSF, confirming that the PSF matching has been performed
 successfully across all four methods. The residual subpanel quantifies
 the small remaining differences between each PSF-matched curve and the
-channel 4 target.
+target PSF.
 
 
 API Reference
