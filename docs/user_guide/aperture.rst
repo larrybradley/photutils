@@ -86,8 +86,8 @@ accepts a list of :class:`~photutils.aperture.Aperture` and/or
 
 The :func:`~photutils.aperture.region_to_aperture` convenience function
 can be used to convert a `regions.Region` object to the corresponding
-:class:`~photutils.aperture.Aperture` object. The pill apertures have no
-equivalent `regions.Region` class, so the
+:class:`~photutils.aperture.Aperture` object. The pill apertures and
+pill annuli have no equivalent `regions.Region` class, so the
 :func:`~photutils.aperture.aperture_to_region` function cannot convert
 them to `regions.Region` objects.
 
@@ -263,14 +263,35 @@ around the trail. The annulus is defined by ``length_in``,
 is a read-only property equal to ``width_out - (length_out -
 length_in)``. This makes it a natural background annulus for a pill
 aperture. The ``length_in`` must be less than ``length_out``, the
-``width_out`` must be less than or equal to ``length_out``, and the
-thickness must be less than ``width_out``::
+``width_out`` must be less than or equal to ``length_out``, and
+``length_out - length_in`` must be less than ``width_out``::
 
     >>> from photutils.aperture import PillAnnulus
     >>> annulus = PillAnnulus((31.4, 32.9), length_in=26.0,
-    ...                       length_out=34.0, width_out=20.0, theta=0.5)
+    ...                       length_out=34.0, width_out=20.0,
+    ...                       theta=0.5)
     >>> print(annulus.width_in)
     12.0
+
+An annulus shares the trail of a pill aperture when its ``length_out -
+width_out`` equals the ``length - width`` of the aperture. The following
+example estimates the local background as the median in such an
+annulus, scales it by the aperture area, and subtracts it from the
+aperture sum::
+
+    >>> import numpy as np
+    >>> from photutils.aperture import ApertureStats, aperture_photometry
+    >>> data = np.full((60, 60), 5.0)
+    >>> data[30, 30] += 100.0
+    >>> aperture = PillAperture((30, 30), length=16.0, width=4.0,
+    ...                         theta=0.5)
+    >>> annulus = PillAnnulus((30, 30), length_in=20.0, length_out=28.0,
+    ...                       width_out=16.0, theta=0.5)
+    >>> bkg_median = ApertureStats(data, annulus).median
+    >>> phot = aperture_photometry(data, aperture)
+    >>> flux = phot['aperture_sum'][0] - bkg_median * aperture.area
+    >>> print(f'{flux:.4f}')
+    100.0000
 
 For a pill annulus, `~photutils.aperture.ApertureStats` computes the
 pixel-value statistics with the fast batch code path when no sigma
@@ -278,10 +299,10 @@ clipping is applied. With sigma clipping, and for the aperture sums,
 the mask-based code path is used, and the ``n_threads`` keyword of
 `~photutils.aperture.AperturePhotometry` has no effect.
 
-The following example simulates a source trailed over 14 pixels at an angle
-of 30 degrees and overplots a pill aperture with the same trail length
-and orientation. The ``length`` of the aperture is the trail length plus
-the ``width``:
+The following example simulates a source trailed over 14 pixels at an
+angle of 30 degrees and overplots a pill aperture with the same trail
+length and orientation. The ``length`` of the aperture is the trail
+length plus the ``width``:
 
 .. plot::
     :include-source: true

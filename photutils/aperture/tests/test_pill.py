@@ -241,6 +241,7 @@ class TestPillAnnulusBatch:
         stats = ApertureStats(self.data, aper)
         stats_nobatch = ApertureStats(self.data, nobatch)
         assert stats._batch_inputs is not None
+        assert stats._fast_sum is None
         assert stats_nobatch._batch_inputs is None
         for prop in ('median', 'mean', 'std', 'min', 'max', 'sum'):
             assert_allclose(getattr(stats, prop),
@@ -286,6 +287,9 @@ class TestPillAnnulusBatch:
         aper = PillAnnulus(self.positions, **self.sizes, theta=0.5)
         nobatch = NoBatchPillAnnulus(self.positions, **self.sizes,
                                      theta=0.5)
+        kwargs = {'error': None, 'mask': None, 'method': 'exact',
+                  'subpixels': 5}
+        assert aper._batch_photometry(self.data, **kwargs) is None
         assert_array_equal(AperturePhotometry(self.data, aper).flags,
                            AperturePhotometry(self.data, nobatch).flags)
 

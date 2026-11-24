@@ -388,6 +388,9 @@ class PillAnnulus(_PillAnnulusMixin, _RotatableApertureMixin, PixelAperture):
     of `~photutils.aperture.AperturePhotometry` therefore has no effect
     for this aperture.
 
+    Each size is validated when it is assigned, so to change several
+    sizes at once it is simplest to create a new aperture.
+
     Examples
     --------
     >>> from astropy.coordinates import Angle
@@ -763,6 +766,11 @@ class SkyPillAnnulus(_PillAnnulusMixin, _RotatableApertureMixin,
         not positive, if ``length_in`` is not less than ``length_out``,
         if ``length_out`` is less than ``width_out``, or if
         ``length_out - length_in`` is not less than ``width_out``.
+
+    Notes
+    -----
+    Each size is validated when it is assigned, so to change several
+    sizes at once it is simplest to create a new aperture.
 
     Examples
     --------

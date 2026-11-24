@@ -1015,9 +1015,7 @@ class ApertureStats:
         the aperture or inputs are not supported by the batch driver,
         for example when an unsupported ``sigma_clip`` is used, the
         aperture does not opt in to the batch driver, or the data/mask
-        dtypes are not supported. The set of supported inputs matches
-        `~photutils.aperture.PixelAperture._batch_photometry`. It is
-        also returned when a
+        dtypes are not supported. It is also returned when a
         ``sigma_clip`` is set and the aperture sums of the shape are
         not supported by the batch driver (its ``_batch_sums_supported``
         attribute is `False`). The sums of such a shape always use the
