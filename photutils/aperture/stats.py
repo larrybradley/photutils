@@ -1016,12 +1016,25 @@ class ApertureStats:
         for example when an unsupported ``sigma_clip`` is used, the
         aperture does not opt in to the batch driver, or the data/mask
         dtypes are not supported. The set of supported inputs matches
-        `~photutils.aperture.PixelAperture._batch_photometry`.
+        `~photutils.aperture.PixelAperture._batch_photometry`. It is
+        also returned when a
+        ``sigma_clip`` is set and the aperture sums of the shape are
+        not supported by the batch driver (its ``_batch_sums_supported``
+        attribute is `False`). The sums of such a shape always use the
+        mask-based code path, so sigma clipping all of the statistics
+        on that path applies one clipping rule.
         """
         # A non-None sigma_clip is only supported when it maps to the
         # fast clipping kernel. Otherwise fall back to the mask path.
         clip_spec = self._fast_clip_spec()
         if self.sigma_clip is not None and clip_spec is None:
+            return None
+
+        # The compiled clip kernel and SigmaClip can differ when a
+        # clipping iteration empties the set, so a shape whose sums use
+        # the mask path is clipped on the mask path only.
+        if (self.sigma_clip is not None
+                and not self._pixel_aperture._batch_sums_supported):
             return None
 
         # The overlap method of the inputs is the ``sum_method``. The
@@ -1129,6 +1142,8 @@ class ApertureStats:
         the fast batch driver is unavailable (see `_batch_inputs`) or
         when the batch photometry driver does not support the aperture
         shape (its ``_batch_sums_supported`` attribute is `False`).
+        With a ``sigma_clip``, such a shape has no `_batch_inputs`, so
+        all of its statistics use the mask-based code path.
 
         The result is a `_BatchGather` with the ``sum_aper``,
         ``var_aper``, ``sum_area``, ``starts``, ``overlap``, and

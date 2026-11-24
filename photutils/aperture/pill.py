@@ -382,10 +382,11 @@ class PillAnnulus(_PillAnnulusMixin, _RotatableApertureMixin, PixelAperture):
     Notes
     -----
     `~photutils.aperture.ApertureStats` uses the fast batch code path
-    for the pixel-value statistics of this aperture. The aperture sums
-    use the mask-based code path, so the ``n_threads`` keyword of
-    `~photutils.aperture.AperturePhotometry` has no effect for this
-    aperture.
+    for the pixel-value statistics of this aperture when no sigma
+    clipping is applied. With sigma clipping, and for the aperture
+    sums, the mask-based code path is used. The ``n_threads`` keyword
+    of `~photutils.aperture.AperturePhotometry` therefore has no effect
+    for this aperture.
 
     Examples
     --------

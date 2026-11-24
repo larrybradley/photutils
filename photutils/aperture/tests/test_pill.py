@@ -7,6 +7,7 @@ import astropy.units as u
 import numpy as np
 import pytest
 from astropy.coordinates import SkyCoord
+from astropy.stats import SigmaClip
 from numpy.testing import assert_allclose, assert_array_equal
 
 from photutils.aperture import (AperturePhotometry, ApertureStats,
@@ -242,6 +243,29 @@ class TestPillAnnulusBatch:
         assert stats._batch_inputs is not None
         assert stats_nobatch._batch_inputs is None
         for prop in ('median', 'mean', 'std', 'min', 'max', 'sum'):
+            assert_allclose(getattr(stats, prop),
+                            getattr(stats_nobatch, prop), rtol=1e-13,
+                            equal_nan=True, err_msg=prop)
+        assert_array_equal(stats.flags, stats_nobatch.flags)
+
+    @pytest.mark.parametrize('sum_method', ['exact', 'center'])
+    def test_sigma_clip_uses_mask_path(self, sum_method):
+        # One clipping iteration removes every value of this two-valued
+        # data, which the compiled clip kernel and SigmaClip treat
+        # differently. All statistics must follow one rule.
+        yy, xx = np.mgrid[:41, :41]
+        data = ((xx + yy) % 2).astype(float)
+        sigma_clip = SigmaClip(sigma=0.9, cenfunc='mean', stdfunc='std',
+                               maxiters=5)
+        aper = PillAnnulus((20, 20), 8, 12, 7, theta=0.5)
+        nobatch = NoBatchPillAnnulus((20, 20), 8, 12, 7, theta=0.5)
+        stats = ApertureStats(data, aper, sigma_clip=sigma_clip,
+                              sum_method=sum_method)
+        stats_nobatch = ApertureStats(data, nobatch, sigma_clip=sigma_clip,
+                                      sum_method=sum_method)
+        assert stats._batch_inputs is None
+        for prop in ('mean', 'median', 'center_aper_area', 'sum',
+                     'sum_aper_area'):
             assert_allclose(getattr(stats, prop),
                             getattr(stats_nobatch, prop), rtol=1e-13,
                             equal_nan=True, err_msg=prop)

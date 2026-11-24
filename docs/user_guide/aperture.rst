@@ -273,8 +273,9 @@ thickness must be less than ``width_out``::
     12.0
 
 For a pill annulus, `~photutils.aperture.ApertureStats` computes the
-pixel-value statistics with the fast batch code path, but the aperture
-sums use the mask-based code path, and the ``n_threads`` keyword of
+pixel-value statistics with the fast batch code path when no sigma
+clipping is applied. With sigma clipping, and for the aperture sums,
+the mask-based code path is used, and the ``n_threads`` keyword of
 `~photutils.aperture.AperturePhotometry` has no effect.
 
 The following example simulates a source trailed over 14 pixels at an angle
