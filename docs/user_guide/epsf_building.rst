@@ -56,32 +56,38 @@ of noise. Otherwise, the resulting ePSF may be noisy or biased. See
 :ref:`epsf-guidelines` for guidance on choosing the oversampling factor
 and the star sample.
 
-Let's start by loading a simulated HST/WFC3 image in the F160W band::
+Let's start by simulating an image of 500 stars with
+:func:`~photutils.psf.make_psf_model_image`. The stars are Airy disks
+integrated over the pixels (:class:`~photutils.psf.AiryDiskPRF`) with a
+FWHM of about 1.5 pixels, so they are undersampled. They are at least
+25 pixels apart, and some of them are near the image edges::
 
-    >>> from astropy.io import fits
-    >>> url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-    ...        'data/hst_wfc3ir_f160w_simulated_starfield.fits')
-    >>> data = fits.getdata(url)  # doctest: +REMOTE_DATA
+    >>> from photutils.psf import AiryDiskPRF, make_psf_model_image
+    >>> psf_model = AiryDiskPRF(radius=1.8)
+    >>> data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
+    ...                                flux=(1000, 10000), min_separation=25,
+    ...                                border_size=0, seed=0)
 
 The simulated image does not contain any background or noise, so let's
 add those to the image::
 
     >>> from photutils.datasets import make_noise_image
     >>> data += make_noise_image(data.shape, distribution='gaussian',
-    ...                          mean=10.0, stddev=5.0, seed=0)  # doctest: +REMOTE_DATA
+    ...                          mean=10.0, stddev=5.0, seed=0)
 
 Let's show the image:
 
 .. plot::
 
     import matplotlib.pyplot as plt
-    from astropy.io import fits
     from astropy.visualization import simple_norm
     from photutils.datasets import make_noise_image
+    from photutils.psf import AiryDiskPRF, make_psf_model_image
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/hst_wfc3ir_f160w_simulated_starfield.fits')
-    data = fits.getdata(url)
+    psf_model = AiryDiskPRF(radius=1.8)
+    data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
+                                   flux=(1000, 10000), min_separation=25,
+                                   border_size=0, seed=0)
     data += make_noise_image(data.shape, distribution='gaussian', mean=10.0,
                              stddev=5.0, seed=0)
 
@@ -94,40 +100,41 @@ For this example we'll use the
 brighter stars and their initial positions::
 
     >>> from photutils.detection import DAOStarFinder
-    >>> finder = DAOStarFinder(threshold=100.0, fwhm=1.5)  # doctest: +REMOTE_DATA
-    >>> sources = finder(data)  # doctest: +REMOTE_DATA
-    >>> for col in sources.colnames:  # doctest: +REMOTE_DATA
+    >>> finder = DAOStarFinder(threshold=100.0, fwhm=1.5)
+    >>> sources = finder(data)
+    >>> for col in sources.colnames:
     ...     if col not in ('id', 'n_pixels'):
     ...         sources[col].info.format = '%.2f'  # for consistent table output
-    >>> sources.pprint(max_width=76)  # doctest: +REMOTE_DATA
+    >>> sources.pprint(max_width=76)
      id x_centroid y_centroid sharpness ...   peak    flux   mag  daofind_mag
     --- ---------- ---------- --------- ... ------- ------- ----- -----------
-      1     848.53       2.15      0.87 ... 1062.18 3526.92 -8.87       -2.41
-      2     181.85       3.74      0.91 ... 1722.27 4958.81 -9.24       -2.93
-      3     323.87       3.69      0.91 ... 3016.37 8762.46 -9.86       -3.55
-      4      99.89       8.95      0.96 ... 1144.52 2924.70 -8.67       -2.47
-      5     824.12       9.36      0.90 ... 1311.20 3946.46 -8.99       -2.64
+      1     560.77       0.29      0.87 ... 2190.19 5600.27 -9.37       -3.28
+      2     438.39       2.28      0.81 ...  470.94 1654.27 -8.05       -1.59
+      3     586.37       1.43      0.78 ... 2057.75 7657.99 -9.71       -3.20
+      4      32.41       3.97      0.80 ... 1376.22 4747.04 -9.19       -2.76
+      5     382.80       3.93      0.83 ...  850.99 2579.79 -8.53       -2.25
     ...        ...        ...       ... ...     ...     ...   ...         ...
-    478     888.44     991.86      0.85 ...  194.27  771.54 -7.22       -0.52
-    479     114.16     993.40      0.84 ... 1588.31 5832.89 -9.41       -2.84
-    480     298.36     993.87      0.84 ...  655.37 2417.51 -8.46       -1.88
-    481     207.21     998.17      0.91 ... 2811.02 7818.24 -9.73       -3.48
-    482     691.02     998.77      0.98 ... 2611.22 5226.33 -9.30       -3.39
-    Length = 482 rows
+    496     306.83     989.88      0.83 ... 2816.04 8376.04 -9.81       -3.56
+    497       0.48     991.18      0.84 ... 1339.48 3934.40 -8.99       -2.74
+    498     127.51     993.62      0.76 ...  379.06 1588.85 -8.00       -1.33
+    499     488.83     996.90      0.83 ... 2163.51 6436.18 -9.52       -3.27
+    500     258.32     998.94      0.94 ...  706.78 1418.28 -7.88       -2.02
+    Length = 500 rows
 
 Let's show the detected stars overlaid on the image:
 
 .. plot::
 
     import matplotlib.pyplot as plt
-    from astropy.io import fits
     from astropy.visualization import simple_norm
     from photutils.datasets import make_noise_image
     from photutils.detection import DAOStarFinder
+    from photutils.psf import AiryDiskPRF, make_psf_model_image
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/hst_wfc3ir_f160w_simulated_starfield.fits')
-    data = fits.getdata(url)
+    psf_model = AiryDiskPRF(radius=1.8)
+    data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
+                                   flux=(1000, 10000), min_separation=25,
+                                   border_size=0, seed=0)
     data += make_noise_image(data.shape, distribution='gaussian', mean=10.0,
                              stddev=5.0, seed=0)
 
@@ -166,14 +173,14 @@ explicitly exclude stars that are too close to the image boundaries
 
     >>> size = 25
     >>> hsize = (size - 1) / 2
-    >>> x = sources['x_centroid']  # doctest: +REMOTE_DATA
-    >>> y = sources['y_centroid']  # doctest: +REMOTE_DATA
+    >>> x = sources['x_centroid']
+    >>> y = sources['y_centroid']
     >>> mask = ((x > hsize) & (x < (data.shape[1] - 1 - hsize)) &
-    ...         (y > hsize) & (y < (data.shape[0] - 1 - hsize)))  # doctest: +REMOTE_DATA
+    ...         (y > hsize) & (y < (data.shape[0] - 1 - hsize)))
 
 Now let's select the good stars from the star finder table::
 
-    >>> stars_tbl = sources[mask]  # doctest: +REMOTE_DATA
+    >>> stars_tbl = sources[mask]
 
 The star cutouts from which we build the ePSF must have the
 background subtracted. Here we'll use the sigma-clipped median value
@@ -184,29 +191,29 @@ across the image, one should use more sophisticated methods (e.g.,
 The background level must be measured from pixels that are free of star
 light. The extended wings of the stars cover a large fraction of this
 image, and sigma clipping does not remove them. The median of the whole
-image is therefore biased high by about 0.35 counts. That is a small
+image is therefore biased high by about 0.2 counts. That is a small
 fraction of the noise, but summed over a 25x25 pixel cutout it is
-about 3% of the flux of a typical star in this image, and subtracting it
+about 2% of the flux of a typical star in this image, and subtracting it
 would make the ePSF too concentrated. To avoid this bias, we first mask
 the pixels within 18 pixels of each detected star::
 
     >>> import numpy as np
     >>> from photutils.utils import circular_footprint
     >>> from scipy.ndimage import binary_dilation
-    >>> star_mask = np.zeros(data.shape, dtype=bool)  # doctest: +REMOTE_DATA
-    >>> yidx = np.round(sources['y_centroid']).astype(int)  # doctest: +REMOTE_DATA
-    >>> xidx = np.round(sources['x_centroid']).astype(int)  # doctest: +REMOTE_DATA
-    >>> star_mask[yidx, xidx] = True  # doctest: +REMOTE_DATA
+    >>> star_mask = np.zeros(data.shape, dtype=bool)
+    >>> yidx = np.round(sources['y_centroid']).astype(int)
+    >>> xidx = np.round(sources['x_centroid']).astype(int)
+    >>> star_mask[yidx, xidx] = True
     >>> star_mask = binary_dilation(
-    ...     star_mask, structure=circular_footprint(18))  # doctest: +REMOTE_DATA
+    ...     star_mask, structure=circular_footprint(18))
 
 Now let's subtract the background, measured from the unmasked pixels,
 from the image::
 
     >>> from astropy.stats import sigma_clipped_stats
     >>> mean_val, median_val, std_val = sigma_clipped_stats(
-    ...     data, sigma=2.0, mask=star_mask)  # doctest: +REMOTE_DATA
-    >>> data -= median_val  # doctest: +REMOTE_DATA
+    ...     data, sigma=2.0, mask=star_mask)
+    >>> data -= median_val
 
 We are now ready to create our star cutouts using the
 :func:`~photutils.psf.extract_stars` function. The input image can be
@@ -230,7 +237,7 @@ sky coordinate and, by default, the same flux in each input image (see
 Let's extract the 25x25 pixel cutouts of our selected stars::
 
     >>> from photutils.psf import extract_stars
-    >>> stars = extract_stars(data, stars_tbl, size=25)  # doctest: +REMOTE_DATA
+    >>> stars = extract_stars(data, stars_tbl, size=25)
 
 The function returns an `~photutils.psf.EPSFStars` object containing the
 cutouts of our selected stars that will be used to build the ePSF. Let's
@@ -253,18 +260,19 @@ show the first 25 of them:
 
     import matplotlib.pyplot as plt
     import numpy as np
-    from astropy.io import fits
     from astropy.stats import sigma_clipped_stats
     from astropy.visualization import simple_norm
     from photutils.datasets import make_noise_image
     from photutils.detection import DAOStarFinder
-    from photutils.psf import extract_stars
+    from photutils.psf import (AiryDiskPRF, extract_stars,
+                               make_psf_model_image)
     from photutils.utils import circular_footprint
     from scipy.ndimage import binary_dilation
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/hst_wfc3ir_f160w_simulated_starfield.fits')
-    data = fits.getdata(url)
+    psf_model = AiryDiskPRF(radius=1.8)
+    data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
+                                   flux=(1000, 10000), min_separation=25,
+                                   border_size=0, seed=0)
     data += make_noise_image(data.shape, distribution='gaussian', mean=10.0,
                              stddev=5.0, seed=0)
     finder = DAOStarFinder(threshold=100.0, fwhm=1.5)
@@ -322,8 +330,8 @@ to the instance::
 
     >>> from photutils.psf import EPSFBuilder
     >>> epsf_builder = EPSFBuilder(oversampling=4,
-    ...                            progress_bar=False)  # doctest: +REMOTE_DATA
-    >>> result = epsf_builder(stars)  # doctest: +REMOTE_DATA
+    ...                            progress_bar=False)
+    >>> result = epsf_builder(stars)
 
 The :class:`~photutils.psf.EPSFBuilder` returns an
 `~photutils.psf.EPSFBuildResults` object containing the constructed ePSF,
@@ -331,20 +339,20 @@ the fitted stars, and detailed information about the build process. This
 result object supports tuple unpacking, so both of the following work::
 
     >>> # Access result attributes
-    >>> epsf = result.epsf  # doctest: +REMOTE_DATA
-    >>> fitted_stars = result.fitted_stars  # doctest: +REMOTE_DATA
+    >>> epsf = result.epsf
+    >>> fitted_stars = result.fitted_stars
 
     >>> # Tuple unpacking also works
-    >>> epsf, fitted_stars = result  # doctest: +REMOTE_DATA
+    >>> epsf, fitted_stars = result
 
 The `~photutils.psf.EPSFBuildResults` object provides useful diagnostic
 information about the build process::
 
-    >>> result.converged  # doctest: +REMOTE_DATA
+    >>> result.converged
     True
-    >>> result.iterations  # doctest: +REMOTE_DATA
-    10
-    >>> result.n_excluded_stars  # doctest: +REMOTE_DATA
+    >>> result.iterations
+    8
+    >>> result.n_excluded_stars
     0
 
 The results also report the fraction of stars whose centers converged
@@ -391,18 +399,19 @@ Finally, let's show the constructed ePSF:
 
     import matplotlib.pyplot as plt
     import numpy as np
-    from astropy.io import fits
     from astropy.stats import sigma_clipped_stats
     from astropy.visualization import simple_norm
     from photutils.datasets import make_noise_image
     from photutils.detection import DAOStarFinder
-    from photutils.psf import EPSFBuilder, extract_stars
+    from photutils.psf import (AiryDiskPRF, EPSFBuilder, extract_stars,
+                               make_psf_model_image)
     from photutils.utils import circular_footprint
     from scipy.ndimage import binary_dilation
 
-    url = ('https://github.com/astropy/photutils-datasets/raw/main/'
-           'data/hst_wfc3ir_f160w_simulated_starfield.fits')
-    data = fits.getdata(url)
+    psf_model = AiryDiskPRF(radius=1.8)
+    data, _ = make_psf_model_image((1000, 1000), psf_model, 500,
+                                   flux=(1000, 10000), min_separation=25,
+                                   border_size=0, seed=0)
     data += make_noise_image(data.shape, distribution='gaussian', mean=10.0,
                              stddev=5.0, seed=0)
 
@@ -480,7 +489,7 @@ array, or set it to `None` for no smoothing::
 
     >>> epsf_builder = EPSFBuilder(oversampling=4,
     ...                            smoothing_kernel='quadratic',
-    ...                            progress_bar=False)  # doctest: +REMOTE_DATA
+    ...                            progress_bar=False)
 
 The fixed kernels are applied on the oversampled grid, so their physical
 width is ``5 / oversampling`` detector pixels. The 5x5 quartic kernel
@@ -536,7 +545,7 @@ iterations, or ``show_smoothed=False`` to never plot it.
 Set ``wing_smoothing=False`` to keep the wings as built::
 
     >>> epsf_builder = EPSFBuilder(oversampling=4, wing_smoothing=False,
-    ...                            progress_bar=False)  # doctest: +REMOTE_DATA
+    ...                            progress_bar=False)
 
 .. _epsf-alias-passband:
 
@@ -620,7 +629,7 @@ cycle per pixel::
 
     >>> epsf_builder = EPSFBuilder(oversampling=4, alias_passband=0.85,
     ...                            maxiters=20,
-    ...                            progress_bar=False)  # doctest: +REMOTE_DATA
+    ...                            progress_bar=False)
 
 Try 0.9 only if that ePSF is still too broad, i.e., if the stars have
 positive residuals at their centers after the fitted ePSF is subtracted.
@@ -718,7 +727,7 @@ they do not, set ``constrain_fluxes=False``::
 
     >>> epsf_builder = EPSFBuilder(oversampling=4,
     ...                            constrain_fluxes=False,
-    ...                            progress_bar=False)  # doctest: +REMOTE_DATA
+    ...                            progress_bar=False)
 
 Linked stars are the recommended way to build the ePSF of an
 undersampled detector. The center and the flux of a single undersampled
@@ -791,16 +800,16 @@ pixels::
 
     >>> epsf_builder = EPSFBuilder(oversampling=4,
     ...                            fit_shape=7,
-    ...                            progress_bar=False)  # doctest: +REMOTE_DATA
+    ...                            progress_bar=False)
 
 You can also customize the fitter itself by passing a
 `~astropy.modeling.fitting.Fitter` instance::
 
     >>> from astropy.modeling.fitting import LMLSQFitter
-    >>> fitter = LMLSQFitter()  # doctest: +REMOTE_DATA
+    >>> fitter = LMLSQFitter()
     >>> epsf_builder = EPSFBuilder(oversampling=4,
     ...                            fitter=fitter, fit_shape=7,
-    ...                            progress_bar=False)  # doctest: +REMOTE_DATA
+    ...                            progress_bar=False)
 
 Sigma Clipping
 ^^^^^^^^^^^^^^
@@ -811,10 +820,10 @@ clipping with ``sigma=3.0`` and ``maxiters=10``. You can provide your
 own `~astropy.stats.SigmaClip` instance to customize this behavior::
 
     >>> from astropy.stats import SigmaClip
-    >>> sigclip = SigmaClip(sigma=2.5, maxiters=5)  # doctest: +REMOTE_DATA
+    >>> sigclip = SigmaClip(sigma=2.5, maxiters=5)
     >>> epsf_builder = EPSFBuilder(oversampling=4,
     ...                            sigma_clip=sigclip,
-    ...                            progress_bar=False)  # doctest: +REMOTE_DATA
+    ...                            progress_bar=False)
 
 Setting ``sigma_clip=None`` disables sigma clipping entirely.
 
@@ -835,8 +844,8 @@ any of the `~astropy.nddata.NDUncertainty` subclasses (e.g.,
 
     >>> import numpy as np
     >>> from astropy.nddata import NDData, StdDevUncertainty
-    >>> uncertainty = StdDevUncertainty(np.sqrt(np.abs(data)))  # doctest: +REMOTE_DATA, +SKIP
-    >>> nddata = NDData(data=data, uncertainty=uncertainty)  # doctest: +REMOTE_DATA, +SKIP
+    >>> uncertainty = StdDevUncertainty(np.sqrt(np.abs(data)))  # doctest: +SKIP
+    >>> nddata = NDData(data=data, uncertainty=uncertainty)  # doctest: +SKIP
 
 
 
