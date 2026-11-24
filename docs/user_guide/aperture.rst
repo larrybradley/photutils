@@ -68,6 +68,8 @@ coordinates.
      - `~photutils.aperture.SkyRectangularAnnulus`
    * - `~photutils.aperture.PillAperture`
      - `~photutils.aperture.SkyPillAperture`
+   * - `~photutils.aperture.PillAnnulus`
+     - `~photutils.aperture.SkyPillAnnulus`
    * - `~photutils.aperture.PolygonAperture`
      - `~photutils.aperture.SkyPolygonAperture`
 
@@ -250,8 +252,32 @@ aperture it is the position angle measured from North toward East::
     112.27433388230814
 
 The pill apertures support the ``'exact'``, ``'center'``, and
-``'subpixel'`` methods. There are no pill annulus classes. The
-following example simulates a source trailed over 14 pixels at an angle
+``'subpixel'`` methods.
+
+The `~photutils.aperture.PillAnnulus` and
+`~photutils.aperture.SkyPillAnnulus` classes define the ring between
+two pills that share one trail segment. The ring therefore has a
+constant thickness of ``(length_out - length_in) / 2`` all the way
+around the trail. The annulus is defined by ``length_in``,
+``length_out``, and ``width_out``, and the inner width, ``width_in``,
+is a read-only property equal to ``width_out - (length_out -
+length_in)``. This makes it a natural background annulus for a pill
+aperture. The ``length_in`` must be less than ``length_out``, the
+``width_out`` must be less than or equal to ``length_out``, and the
+thickness must be less than ``width_out``::
+
+    >>> from photutils.aperture import PillAnnulus
+    >>> annulus = PillAnnulus((31.4, 32.9), length_in=26.0,
+    ...                       length_out=34.0, width_out=20.0, theta=0.5)
+    >>> print(annulus.width_in)
+    12.0
+
+For a pill annulus, `~photutils.aperture.ApertureStats` computes the
+pixel-value statistics with the fast batch code path, but the aperture
+sums use the mask-based code path, and the ``n_threads`` keyword of
+`~photutils.aperture.AperturePhotometry` has no effect.
+
+The following example simulates a source trailed over 14 pixels at an angle
 of 30 degrees and overplots a pill aperture with the same trail length
 and orientation. The ``length`` of the aperture is the trail length plus
 the ``width``:
