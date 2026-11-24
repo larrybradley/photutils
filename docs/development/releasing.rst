@@ -31,7 +31,7 @@ named ``upstream``.
 #. As an extra check, run the tests locally using ``tox`` to thoroughly
    test the code in isolated environments::
 
-        tox -e test-alldeps -- --remote-data
+        tox -e test-alldeps
         tox -e build_docs
         tox -e linkcheck
 
@@ -182,7 +182,7 @@ to the upstream repository.
         cd dist
         tar xvfz <file>.tar.gz
         cd <file>
-        tox -e test-alldeps -- --remote-data
+        tox -e test-alldeps
         tox -e build_docs
 
    Optionally, install and test the source distribution in a virtual
@@ -190,14 +190,14 @@ to the upstream repository.
 
         <install and activate virtual environment>
         pip install -e '.[all,test]'
-        pytest --remote-data
+        pytest
 
    or::
 
         <install and activate virtual environment>
         pip install '../<file>.tar.gz[all,test]'
         cd <any-directory-outside-of-photutils-source>
-        pytest --pyargs photutils --remote-data
+        pytest --pyargs photutils
 
 #. Check out the ``main`` branch, go back to the package root directory,
    and remove the generated files with::
