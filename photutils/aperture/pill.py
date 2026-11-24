@@ -382,10 +382,11 @@ class PillAnnulus(_PillAnnulusMixin, _RotatableApertureMixin, PixelAperture):
     Notes
     -----
     `~photutils.aperture.ApertureStats` uses the fast batch code path
-    for the pixel-value statistics of this aperture when no sigma
-    clipping is applied. With sigma clipping, and for the aperture
-    sums, the mask-based code path is used. The ``n_threads`` keyword
-    of `~photutils.aperture.AperturePhotometry` therefore has no effect
+    for the pixel-value statistics of this aperture. With astropy
+    versions before 8.1, the mask-based code path is used instead when
+    sigma clipping is applied. The aperture sums always use the
+    mask-based code path. The ``n_threads`` keyword of
+    `~photutils.aperture.AperturePhotometry` therefore has no effect
     for this aperture.
 
     Each size is validated when it is assigned, so to change several

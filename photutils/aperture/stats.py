@@ -15,6 +15,7 @@ import numpy as np
 from astropy.nddata import NDData
 from astropy.stats import (SigmaClip, biweight_location, biweight_midvariance,
                            mad_std)
+from astropy.utils import minversion
 
 from photutils.aperture import Aperture, SkyAperture, region_to_aperture
 from photutils.aperture._batch_photometry import (FLAG_COL_BBOX_CLIPPED,
@@ -67,6 +68,11 @@ from photutils.utils._quantity_helpers import process_quantities
 from photutils.utils.exceptions import PhotutilsDeprecationWarning
 
 __all__ = ['ApertureStats']
+
+# In astropy versions before 8.1, SigmaClip keeps every value when a
+# clipping iteration rejects all of them. Later versions clip every
+# value, as the compiled clip kernel does.
+ASTROPY_LT_8_1 = not minversion('astropy', '8.1.dev')
 
 # Default table columns for the to_table() output
 _DEFAULT_COLUMNS = ('id', 'x_centroid', 'y_centroid', 'sky_centroid',
@@ -1015,12 +1021,15 @@ class ApertureStats:
         the aperture or inputs are not supported by the batch driver,
         for example when an unsupported ``sigma_clip`` is used, the
         aperture does not opt in to the batch driver, or the data/mask
-        dtypes are not supported. It is also returned when a
-        ``sigma_clip`` is set and the aperture sums of the shape are
-        not supported by the batch driver (its ``_batch_sums_supported``
-        attribute is `False`). The sums of such a shape always use the
-        mask-based code path, so sigma clipping all of the statistics
-        on that path applies one clipping rule.
+        dtypes are not supported. With astropy versions before 8.1, it
+        is also returned when a ``sigma_clip`` is set and the aperture
+        sums of the shape are not supported by the batch driver (its
+        ``_batch_sums_supported`` attribute is `False`). The sums of
+        such a shape always use the mask-based code path, and in those
+        astropy versions `~astropy.stats.SigmaClip` and the compiled
+        clip kernel follow different rules when a clipping iteration
+        rejects every value. Sigma clipping all of the statistics on
+        the mask-based code path then applies one clipping rule.
         """
         # A non-None sigma_clip is only supported when it maps to the
         # fast clipping kernel. Otherwise fall back to the mask path.
@@ -1028,10 +1037,12 @@ class ApertureStats:
         if self.sigma_clip is not None and clip_spec is None:
             return None
 
-        # The compiled clip kernel and SigmaClip can differ when a
-        # clipping iteration empties the set, so a shape whose sums use
-        # the mask path is clipped on the mask path only.
-        if (self.sigma_clip is not None
+        # With astropy versions before 8.1, the compiled clip kernel
+        # and SigmaClip differ when a clipping iteration empties the
+        # set, so a shape whose sums use the mask path is clipped on
+        # the mask path only. This fallback can be removed when
+        # astropy >= 8.1 is required.
+        if (ASTROPY_LT_8_1 and self.sigma_clip is not None
                 and not self._pixel_aperture._batch_sums_supported):
             return None
 
@@ -1140,8 +1151,9 @@ class ApertureStats:
         the fast batch driver is unavailable (see `_batch_inputs`) or
         when the batch photometry driver does not support the aperture
         shape (its ``_batch_sums_supported`` attribute is `False`).
-        With a ``sigma_clip``, such a shape has no `_batch_inputs`, so
-        all of its statistics use the mask-based code path.
+        With a ``sigma_clip`` and an astropy version before 8.1, such a
+        shape has no `_batch_inputs`, so all of its statistics use the
+        mask-based code path.
 
         The result is a `_BatchGather` with the ``sum_aper``,
         ``var_aper``, ``sum_area``, ``starts``, ``overlap``, and

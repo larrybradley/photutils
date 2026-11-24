@@ -15,6 +15,7 @@ from photutils.aperture import (AperturePhotometry, ApertureStats,
                                 RectangularAperture, aperture_photometry)
 from photutils.aperture.pill import (PillAnnulus, PillAperture, SkyPillAnnulus,
                                      SkyPillAperture)
+from photutils.aperture.stats import ASTROPY_LT_8_1
 from photutils.aperture.tests.test_aperture_common import (
     BaseTestAperture, BaseTestRotatedPixelAperture)
 from photutils.utils._optional_deps import HAS_MATPLOTLIB
@@ -250,10 +251,11 @@ class TestPillAnnulusBatch:
         assert_array_equal(stats.flags, stats_nobatch.flags)
 
     @pytest.mark.parametrize('sum_method', ['exact', 'center'])
-    def test_sigma_clip_uses_mask_path(self, sum_method):
+    def test_sigma_clip_follows_one_rule(self, sum_method):
         # One clipping iteration removes every value of this two-valued
         # data, which the compiled clip kernel and SigmaClip treat
-        # differently. All statistics must follow one rule.
+        # differently in astropy versions before 8.1. All statistics
+        # must follow one rule, so those versions use the mask path.
         yy, xx = np.mgrid[:41, :41]
         data = ((xx + yy) % 2).astype(float)
         sigma_clip = SigmaClip(sigma=0.9, cenfunc='mean', stdfunc='std',
@@ -264,7 +266,7 @@ class TestPillAnnulusBatch:
                               sum_method=sum_method)
         stats_nobatch = ApertureStats(data, nobatch, sigma_clip=sigma_clip,
                                       sum_method=sum_method)
-        assert stats._batch_inputs is None
+        assert (stats._batch_inputs is None) == ASTROPY_LT_8_1
         for prop in ('mean', 'median', 'center_aper_area', 'sum',
                      'sum_aper_area'):
             assert_allclose(getattr(stats, prop),
