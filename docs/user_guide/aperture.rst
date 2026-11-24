@@ -295,9 +295,10 @@ aperture sum::
 
 For a pill annulus, `~photutils.aperture.ApertureStats` computes the
 pixel-value statistics with the fast batch code path when no sigma
-clipping is applied. With sigma clipping, and for the aperture sums,
-the mask-based code path is used, and the ``n_threads`` keyword of
-`~photutils.aperture.AperturePhotometry` has no effect.
+clipping is applied. The mask-based code path is used when sigma
+clipping is applied and for the aperture sums. The ``n_threads``
+keyword of `~photutils.aperture.AperturePhotometry` therefore has no
+effect for a pill annulus.
 
 The following example simulates a source trailed over 14 pixels at an
 angle of 30 degrees and overplots a pill aperture with the same trail
