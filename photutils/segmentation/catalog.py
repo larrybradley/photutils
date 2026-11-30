@@ -35,7 +35,9 @@ from photutils.aperture._batch_results import BatchApertureSums
 from photutils.aperture._common import batch_image_dtype
 from photutils.aperture._segmentation import (SEG_METHOD_CODES,
                                               batch_segmentation_image)
-from photutils.segmentation._batch_catalog import (batch_central_moments,
+from photutils.segmentation._batch_catalog import (batch_adaptive_flux,
+                                                   batch_adaptive_moments,
+                                                   batch_central_moments,
                                                    batch_centroid_win,
                                                    batch_flux_radius_prepare,
                                                    batch_flux_radius_solve,
@@ -3125,6 +3127,301 @@ class SourceCatalog:
         """
         origin = np.transpose((self.bbox_xmin, self.bbox_ymin))
         return self.centroid_win - origin
+
+    @cached_property
+    @use_detcat
+    def _adaptive_moments_results(self):
+        """
+        The adaptive moments fit as a 2D array with columns ``(x, y,
+        mxx, myy, mxy, rho4, status, n_iter)`` and shape ``(n_labels,
+        8)``.
+
+        This is the single computation behind the ``*_adaptive``
+        properties. See `covariance_adaptive` for the algorithm
+        details.
+        """
+        x_centroid = np.ascontiguousarray(np.atleast_1d(self.x_centroid),
+                                          dtype=np.float64)
+        y_centroid = np.ascontiguousarray(np.atleast_1d(self.y_centroid),
+                                          dtype=np.float64)
+
+        # The starting circular sigma is the isophotal sigma, or 2
+        # pixels where it is not finite and positive
+        sigma0 = np.sqrt(np.atleast_1d(self.semimajor_axis.value)
+                         * np.atleast_1d(self.semiminor_axis.value))
+        invalid = ~np.isfinite(sigma0) | (sigma0 <= 0)
+        sigma0[invalid] = 2.0
+
+        skip = (~np.isfinite(x_centroid)
+                | ~np.isfinite(y_centroid)).astype(np.uint8)
+        local_bkg = np.ascontiguousarray(self._local_background,
+                                         dtype=np.float64)
+        arrays = self._get_batch_arrays()
+        return self._threaded_batch(
+            batch_adaptive_moments,
+            {'labels': self._batch_labels(), 'xcen0': x_centroid,
+             'ycen0': y_centroid,
+             'sigma0': np.ascontiguousarray(sigma0, dtype=np.float64),
+             'local_bkg': local_bkg, 'skip': skip},
+            data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
+            seg_method=SEG_METHOD_CODES[self.aperture_mask_method],
+            max_iter=400)
+
+    @cached_property
+    @use_detcat
+    def adaptive_status(self):
+        """
+        The status code of the adaptive moments fit (see
+        `covariance_adaptive`) as an integer array.
+
+        The codes are:
+
+        * 0: The fit converged.
+
+        * 1: The fit did not converge within 400 iterations. The last
+          iterate is reported.
+
+        * 2: The source was skipped because its starting centroid is
+          not finite.
+
+        * 3: There were no usable pixels, or the weighted flux was not
+          finite or not positive.
+
+        * 4: The moments were not positive definite, were singular
+          (the source is too small), or were NaN.
+
+        * 5: The centroid drifted more than 15 pixels from its
+          starting position.
+
+        * 6: A second moment exceeded 8000 pixels squared.
+
+        The adaptive properties are NaN for the codes 2 through 6.
+        This status is not part of `flags`.
+        """
+        return self._adaptive_moments_results[:, 6].astype(int)
+
+    @cached_property
+    @use_detcat
+    def centroid_adaptive(self):
+        """
+        The ``(x, y)`` coordinate of the center of the adaptive
+        moments weight function.
+
+        See `covariance_adaptive` for details about the algorithm.
+        """
+        return self._adaptive_moments_results[:, 0:2].copy()
+
+    @cached_property
+    @use_detcat
+    def x_centroid_adaptive(self):
+        """
+        The ``x`` coordinate of the adaptive moments centroid
+        (`centroid_adaptive`).
+        """
+        return self._adaptive_moments_results[:, 0].copy()
+
+    @cached_property
+    @use_detcat
+    def y_centroid_adaptive(self):
+        """
+        The ``y`` coordinate of the adaptive moments centroid
+        (`centroid_adaptive`).
+        """
+        return self._adaptive_moments_results[:, 1].copy()
+
+    @cached_property
+    @use_detcat
+    def cutout_centroid_adaptive(self):
+        """
+        The ``(x, y)`` coordinate, relative to the cutout data, of the
+        adaptive moments centroid (`centroid_adaptive`).
+        """
+        origin = np.transpose((self.bbox_xmin, self.bbox_ymin))
+        return self.centroid_adaptive - origin
+
+    @cached_property
+    @use_detcat
+    def _covariance_adaptive(self):
+        """
+        The ``(n_labels, 2, 2)`` adaptive moments covariance matrices
+        without units.
+        """
+        results = self._adaptive_moments_results
+        cov = np.empty((len(results), 2, 2))
+        cov[:, 0, 0] = results[:, 2]
+        cov[:, 1, 1] = results[:, 3]
+        cov[:, 0, 1] = results[:, 4]
+        cov[:, 1, 0] = results[:, 4]
+        return cov
+
+    @cached_property
+    @use_detcat
+    def covariance_adaptive(self):
+        """
+        The covariance matrix of the adaptive moments Gaussian weight
+        function.
+
+        The matrix is NaN where the fit failed (see `adaptive_status`).
+
+        Notes
+        -----
+        The adaptive moments are measured with an iterative algorithm
+        introduced by Bernstein & Jarvis (2002, AJ 123, 583) and used
+        by Hirata & Seljak (2003, MNRAS 343, 459) and GalSim's
+        ``FindAdaptiveMom``. The pixel values, minus the local
+        background, are weighted by an elliptical Gaussian function
+        with peak value 1. Its center and covariance are updated from
+        the weighted first and second moments of the pixels until they
+        stop changing. At convergence, the weight function is the
+        best-fit elliptical Gaussian to the source.
+
+        The fit starts at the isophotal `centroid`, with a circular
+        weight function whose sigma is the geometric mean of the
+        `semimajor_axis` and `semiminor_axis`. It uses the unconvolved
+        ``data`` and masks the pixels that are masked or nonfinite. The
+        ``aperture_mask_method`` keyword controls the treatment of
+        neighboring sources. The data are assumed to be background
+        subtracted. If a ``detection_catalog`` was input, the fit is
+        that of the detection catalog.
+
+        A failed fit is reported as NaN and is not replaced with the
+        isophotal values. See `adaptive_status` for the codes.
+        """
+        return self._covariance_adaptive * u.pix**2
+
+    @cached_property
+    @use_detcat
+    def sigma_adaptive(self):
+        """
+        The adaptive moments size, ``det(M)**0.25``, where ``M`` is
+        the `covariance_adaptive` matrix.
+
+        This is GalSim's ``moments_sigma``. See `covariance_adaptive`
+        for details about the algorithm.
+        """
+        determinant = covariance_determinant(self._covariance_adaptive)
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            return determinant**0.25 * u.pix
+
+    @cached_property
+    @use_detcat
+    def _covariance_eigvals_adaptive(self):
+        """
+        The ``(n_labels, 2)`` eigenvalues of the adaptive moments
+        covariance matrix in decreasing order.
+        """
+        return eigvals_from_covariance(self._covariance_adaptive)
+
+    @cached_property
+    @use_detcat
+    def semimajor_axis_adaptive(self):
+        """
+        The 1-sigma standard deviation along the semimajor axis of the
+        adaptive moments Gaussian weight function.
+
+        See `covariance_adaptive` for details about the algorithm.
+        """
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            return np.sqrt(self._covariance_eigvals_adaptive[:, 0]) * u.pix
+
+    @cached_property
+    @use_detcat
+    def semiminor_axis_adaptive(self):
+        """
+        The 1-sigma standard deviation along the semiminor axis of the
+        adaptive moments Gaussian weight function.
+
+        See `covariance_adaptive` for details about the algorithm.
+        """
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            return np.sqrt(self._covariance_eigvals_adaptive[:, 1]) * u.pix
+
+    @cached_property
+    @use_detcat
+    def orientation_adaptive(self):
+        """
+        The angle between the x-axis and the major axis of the
+        adaptive moments Gaussian weight function.
+
+        The angle increases in the counterclockwise direction and is
+        in the range (-90, 90] degrees. See `covariance_adaptive` for
+        details about the algorithm.
+        """
+        return orientation_from_covariance(self._covariance_adaptive) * u.deg
+
+    @cached_property
+    @use_detcat
+    def e1_adaptive(self):
+        """
+        The first component of the adaptive moments distortion,
+        ``(Mxx - Myy) / (Mxx + Myy)``.
+
+        This is GalSim's ``observed_e1``. See `covariance_adaptive`
+        for details about the algorithm.
+        """
+        results = self._adaptive_moments_results
+        return (results[:, 2] - results[:, 3]) / (results[:, 2]
+                                                  + results[:, 3])
+
+    @cached_property
+    @use_detcat
+    def e2_adaptive(self):
+        """
+        The second component of the adaptive moments distortion,
+        ``2 Mxy / (Mxx + Myy)``.
+
+        This is GalSim's ``observed_e2``. See `covariance_adaptive`
+        for details about the algorithm.
+        """
+        results = self._adaptive_moments_results
+        return 2.0 * results[:, 4] / (results[:, 2] + results[:, 3])
+
+    @cached_property
+    @use_detcat
+    def rho4_adaptive(self):
+        """
+        The weighted radial fourth moment of the source, from the last
+        iteration of the adaptive moments fit.
+
+        It is 2 for a Gaussian source. See `covariance_adaptive` for
+        details about the algorithm.
+        """
+        return self._adaptive_moments_results[:, 5].copy()
+
+    @cached_property
+    def flux_adaptive(self):
+        """
+        The flux of the best-fit adaptive moments Gaussian, ``2 *
+        sum(W * (I - local_bkg))``.
+
+        This is a forced measurement. The weight function ``W`` is
+        defined by the `centroid_adaptive` and `covariance_adaptive` of
+        the fit (those of the detection catalog if a
+        ``detection_catalog`` was input), and the pixel values ``I``
+        and the local background are those of this catalog. It is
+        local-background subtracted. It is NaN where the fit failed.
+        See `covariance_adaptive` for details about the algorithm.
+        """
+        fit = self._adaptive_moments_results
+        arrays = self._get_batch_arrays()
+        flux = self._threaded_batch(
+            batch_adaptive_flux,
+            {'labels': self._batch_labels(),
+             'xcen': np.ascontiguousarray(fit[:, 0]),
+             'ycen': np.ascontiguousarray(fit[:, 1]),
+             'mxx': np.ascontiguousarray(fit[:, 2]),
+             'myy': np.ascontiguousarray(fit[:, 3]),
+             'mxy': np.ascontiguousarray(fit[:, 4]),
+             'local_bkg': np.ascontiguousarray(self._local_background,
+                                               dtype=np.float64)},
+            data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
+            seg_method=SEG_METHOD_CODES[self.aperture_mask_method])
+        if self._data_unit is not None:
+            flux <<= self._data_unit
+        return flux
 
     @cached_property
     @use_detcat
