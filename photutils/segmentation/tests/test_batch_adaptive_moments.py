@@ -1,0 +1,481 @@
+# Licensed under a 3-clause BSD style license - see LICENSE.rst
+"""
+Tests for the batch adaptive-moments Cython drivers.
+"""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import numpy as np
+import pytest
+from numpy.testing import assert_allclose
+
+from photutils.aperture._segmentation import SEG_METHOD_CODES
+from photutils.segmentation._batch_catalog import (batch_adaptive_flux,
+                                                   batch_adaptive_moments)
+from photutils.segmentation.tests._batch_scene import (make_batch_scene,
+                                                       make_catalog)
+
+# GalSim 2.8.5 galsim.hsm.FindAdaptiveMom results for the images made by
+# _make_reference_image, with guess_sig=3.0 and the guess centroid
+# (31.7, 32.4) on a galsim.Image with xmin=0 and ymin=0. GalSim stores
+# sigma, e1, e2, and amp as float32. The n_iter values are GalSim's
+# moments_n_iter.
+GALSIM_REFERENCE = {
+    'gauss': {
+        'centroid': (31.699999999999992, 32.4),
+        'sigma': 2.530439615249634,
+        'e1': 0.2857142984867096,
+        'e2': 0.2857142984867096,
+        'amp': 1000.0,
+        'rho4': 2.000000000052365,
+        'n_iter': 6,
+    },
+    'exponential': {
+        'centroid': (31.699325156249106, 32.398964241004414),
+        'sigma': 2.260683298110962,
+        'e1': 0.23492027819156647,
+        'e2': 0.40774208307266235,
+        'amp': 950.9765625,
+        'rho4': 2.3426181814446214,
+        'n_iter': 15,
+    },
+    'noisy': {
+        'centroid': (31.701998535185346, 32.41610244807543),
+        'sigma': 2.5276496410369873,
+        'e1': 0.28374019265174866,
+        'e2': 0.2883770167827606,
+        'amp': 999.5748291015625,
+        'rho4': 1.975001747160958,
+        'n_iter': 7,
+    },
+}
+
+
+def _gaussian_image(shape, xcen, ycen, cov, flux):
+    """
+    Make a point-sampled elliptical Gaussian from its covariance matrix.
+    """
+    yy, xx = np.mgrid[0:shape[0], 0:shape[1]].astype(float)
+    dx = xx - xcen
+    dy = yy - ycen
+    cov = np.asarray(cov, dtype=float)
+    icov = np.linalg.inv(cov)
+    rho2 = (icov[0, 0] * dx**2 + 2 * icov[0, 1] * dx * dy
+            + icov[1, 1] * dy**2)
+    norm = flux / (2 * np.pi * np.sqrt(np.linalg.det(cov)))
+    return norm * np.exp(-0.5 * rho2)
+
+
+def _make_reference_image(name):
+    """
+    Make the GalSim reference images.
+
+    These must match the images made by the
+    ``dev/adaptive_moments/make_galsim_reference.py`` script that
+    produced ``GALSIM_REFERENCE``.
+    """
+    xcen, ycen = 31.7, 32.4
+    if name == 'exponential':
+        yy, xx = np.mgrid[0:64, 0:64].astype(float)
+        dx = xx - xcen
+        dy = yy - ycen
+        theta = np.deg2rad(30.0)
+        q = 0.6
+        u = dx * np.cos(theta) + dy * np.sin(theta)
+        v = -dx * np.sin(theta) + dy * np.cos(theta)
+        r = np.sqrt(u**2 + (v / q) ** 2)
+        return 50.0 * np.exp(-r / 2.5)
+
+    data = _gaussian_image((64, 64), xcen, ycen,
+                           [[9.0, 2.0], [2.0, 5.0]], 1000.0)
+    if name == 'noisy':
+        data = data + np.random.default_rng(42).normal(0, 0.5, (64, 64))
+    return data
+
+
+def _fit(data, *, segm=None, mask=None, labels=(1,), xcen0, ycen0,
+         sigma0, local_bkg=0.0, seg_method=0, max_iter=400):
+    """
+    Run batch_adaptive_moments with C-contiguous inputs.
+    """
+    data = np.ascontiguousarray(data)
+    if segm is None:
+        segm = np.ones(data.shape, dtype=np.intp)
+    if mask is None:
+        mask = np.zeros(data.shape, dtype=np.uint8)
+    labels = np.ascontiguousarray(np.atleast_1d(labels), dtype=np.intp)
+    n_sources = len(labels)
+
+    def per_source(value):
+        return np.ascontiguousarray(
+            np.broadcast_to(np.asarray(value, dtype=float), n_sources))
+
+    return batch_adaptive_moments(
+        data, mask=np.ascontiguousarray(mask, dtype=np.uint8),
+        segm=np.ascontiguousarray(segm, dtype=np.intp), labels=labels,
+        xcen0=per_source(xcen0), ycen0=per_source(ycen0),
+        sigma0=per_source(sigma0), local_bkg=per_source(local_bkg),
+        skip=np.zeros(n_sources, dtype=np.uint8), seg_method=seg_method,
+        max_iter=max_iter)
+
+
+def _flux(data, row, *, local_bkg=0.0, seg_method=0):
+    """
+    Run batch_adaptive_flux for one source with the (x, y, mxx, myy,
+    mxy) of a fit row and return the scalar flux.
+    """
+    data = np.ascontiguousarray(data)
+
+    def one(value):
+        return np.array([value], dtype=float)
+
+    return batch_adaptive_flux(
+        data, mask=np.zeros(data.shape, dtype=np.uint8),
+        segm=np.ones(data.shape, dtype=np.intp),
+        labels=np.array([1], dtype=np.intp), xcen=one(row[0]),
+        ycen=one(row[1]), mxx=one(row[2]), myy=one(row[3]),
+        mxy=one(row[4]), local_bkg=one(local_bkg),
+        seg_method=seg_method)[0]
+
+
+def _e1e2(row):
+    mxx, myy, mxy = row[2], row[3], row[4]
+    return (mxx - myy) / (mxx + myy), 2 * mxy / (mxx + myy)
+
+
+@pytest.mark.parametrize('name', ['gauss', 'exponential', 'noisy'])
+def test_galsim_reference(name):
+    ref = GALSIM_REFERENCE[name]
+    row = _fit(_make_reference_image(name), xcen0=31.7, ycen0=32.4,
+               sigma0=3.0)[0]
+    x, y, mxx, myy, mxy, rho4, status, n_iter = row
+    assert status == 0
+    assert n_iter == ref['n_iter']
+    assert_allclose((x, y), ref['centroid'], atol=1e-5)
+    assert_allclose((mxx * myy - mxy**2) ** 0.25, ref['sigma'], rtol=1e-5)
+    assert_allclose((mxx - myy) / (mxx + myy), ref['e1'], atol=1e-5)
+    assert_allclose(2 * mxy / (mxx + myy), ref['e2'], atol=1e-5)
+    assert_allclose(rho4, ref['rho4'], rtol=1e-5)
+    flux = _flux(_make_reference_image(name), row)
+    assert_allclose(flux, ref['amp'], rtol=1e-5)
+
+
+def test_gaussian_recovery():
+    """
+    Test that a noiseless Gaussian recovers its covariance, center,
+    rho4, and flux.
+    """
+    xcen, ycen = 30.3, 33.6
+    data = _gaussian_image((64, 64), xcen, ycen,
+                           [[16.0, 3.0], [3.0, 9.0]], 500.0)
+    row = _fit(data, xcen0=31.0, ycen0=33.0, sigma0=3.0)[0]
+    assert row[6] == 0
+    assert_allclose(row[2:5], (16.0, 9.0, 3.0), rtol=1e-4)
+    assert_allclose(row[0:2], (xcen, ycen), atol=1e-5)
+    assert_allclose(row[5], 2.0, atol=1e-3)
+    assert_allclose(_flux(data, row), 500.0, rtol=1e-4)
+
+
+def test_rotation():
+    """
+    Test that rotating the source rotates the distortion.
+
+    The sources are centered on a pixel so that the 90 degree rotation
+    is exact on the pixel grid.
+    """
+    shape = (64, 64)
+    cov = np.array([[12.0, 2.5], [2.5, 6.0]])
+    rot90 = np.array([[0.0, -1.0], [1.0, 0.0]])
+    rows = [_fit(_gaussian_image(shape, 32.0, 32.0, c, 100.0),
+                 xcen0=32.0, ycen0=32.0, sigma0=3.0)[0]
+            for c in (cov, rot90 @ cov @ rot90.T)]
+    assert rows[0][6] == 0
+    assert rows[1][6] == 0
+    e1, e2 = _e1e2(rows[0])
+    e1_rot, e2_rot = _e1e2(rows[1])
+    assert abs(e2) > 0.05
+    assert_allclose((e1_rot, e2_rot), (-e1, -e2), atol=1e-8)
+
+    cov = np.diag([12.0, 6.0])
+    angle = np.deg2rad(45.0)
+    rot45 = np.array([[np.cos(angle), -np.sin(angle)],
+                      [np.sin(angle), np.cos(angle)]])
+    rows = [_fit(_gaussian_image(shape, 32.0, 32.0, c, 100.0),
+                 xcen0=32.0, ycen0=32.0, sigma0=3.0)[0]
+            for c in (cov, rot45 @ cov @ rot45.T)]
+    e1, e2 = _e1e2(rows[0])
+    e1_rot, e2_rot = _e1e2(rows[1])
+    assert_allclose(e2, 0.0, atol=1e-6)
+    assert_allclose(e1_rot, 0.0, atol=1e-6)
+    assert_allclose(abs(e2_rot), abs(e1), atol=1e-6)
+
+
+def _status_case(case):
+    """
+    Build the inputs of a test_status_codes case.
+
+    The ``delta`` case is a single bright pixel at the starting center.
+    The weighted covariance is then zero, so every iteration shrinks
+    ``M`` by the maximum step until it becomes singular (status 4).
+
+    The ``drift`` case starts far from a compact source with a wide
+    weight. Each iteration moves the center toward the source by the
+    maximum step, so the total drift exceeds 15 pixels before the fit
+    converges (status 5).
+
+    The ``huge`` case is a flat image. The weighted covariance of a
+    flat image is about ``M``, so every iteration grows ``M`` by the
+    maximum step until it exceeds 8000 pixels**2 (status 6). The image
+    is large enough that the window is never clipped.
+    """
+    gauss = _make_reference_image('gauss')
+    kwargs = {'xcen0': 31.7, 'ycen0': 32.4, 'sigma0': 3.0}
+    delta = np.zeros((64, 64))
+    delta[32, 32] = 100.0
+    cases = {
+        'converged': lambda: (gauss, kwargs),
+        'not_converged': lambda: (gauss, {'xcen0': 28.0, 'ycen0': 35.0,
+                                          'sigma0': 1.5, 'max_iter': 3}),
+        'skipped': lambda: (gauss, {**kwargs, 'xcen0': np.nan}),
+        'all_masked': lambda: (gauss, {**kwargs, 'mask': np.ones(
+            gauss.shape, np.uint8)}),
+        'negative': lambda: (-gauss, kwargs),
+        'delta': lambda: (delta, {'xcen0': 32.0, 'ycen0': 32.0,
+                                  'sigma0': 2.0}),
+        'drift': lambda: (_gaussian_image((128, 128), 10.0, 10.0,
+                                          np.eye(2) * 4.0, 100.0),
+                          {'xcen0': 60.0, 'ycen0': 60.0, 'sigma0': 20.0}),
+        'huge': lambda: (np.ones((1000, 1000)),
+                         {'xcen0': 500.0, 'ycen0': 500.0, 'sigma0': 50.0}),
+    }
+    return cases[case]()
+
+
+@pytest.mark.parametrize(('case', 'expected'),
+                         [('converged', 0), ('not_converged', 1),
+                          ('skipped', 2), ('all_masked', 3),
+                          ('negative', 3), ('delta', 4), ('drift', 5),
+                          ('huge', 6)])
+def test_status_codes(case, expected):
+    data, kwargs = _status_case(case)
+    row = _fit(data, **kwargs)[0]
+    assert row[6] == expected
+    if expected == 0:
+        assert np.all(np.isfinite(row[:6]))
+        assert row[7] > 0
+    elif expected == 1:
+        assert np.all(np.isfinite(row[:6]))
+        assert row[7] == 3
+    else:
+        assert np.all(np.isnan(row[:6]))
+    if expected == 2:
+        assert row[7] == 0
+
+
+def test_skip_flag():
+    data = _make_reference_image('gauss')
+    result = batch_adaptive_moments(
+        data, mask=np.zeros(data.shape, dtype=np.uint8),
+        segm=np.ones(data.shape, dtype=np.intp),
+        labels=np.array([1], dtype=np.intp), xcen0=np.array([31.7]),
+        ycen0=np.array([32.4]), sigma0=np.array([3.0]),
+        local_bkg=np.array([0.0]), skip=np.array([1], dtype=np.uint8),
+        seg_method=0, max_iter=400)
+    expected = [np.nan] * 6 + [2.0, 0.0]
+    assert_allclose(result[0], expected, equal_nan=True)
+
+
+def test_neighbor_methods():
+    """
+    Test the neighbor handling with two sources 12 pixels apart.
+
+    The target is a circular Gaussian centered on a pixel, so it is
+    symmetric about the rounded center used by the ``'correct'``
+    mirror. The mirrored neighbor pixels then hold the target's own
+    values, and the fit matches that of an isolated target.
+    """
+    shape = (64, 64)
+    target = _gaussian_image(shape, 26.0, 32.0, np.eye(2) * 4.0, 100.0)
+    neighbor = _gaussian_image(shape, 38.0, 32.0, np.eye(2) * 4.0, 100.0)
+    segm = np.ones(shape, dtype=np.intp)
+    segm[:, 32:] = 2
+    kwargs = {'segm': segm, 'labels': (1,), 'xcen0': 26.0,
+              'ycen0': 32.0, 'sigma0': 2.0}
+    data = target + neighbor
+    rows = {method: _fit(data, seg_method=method, **kwargs)[0]
+            for method in (0, 1, 4)}
+    for row in rows.values():
+        assert row[6] == 0
+    assert not np.allclose(rows[0][:6], rows[1][:6], rtol=1e-6)
+
+    isolated = _fit(target, xcen0=26.0, ycen0=32.0, sigma0=2.0)[0]
+    assert_allclose(rows[4][2:5], isolated[2:5], rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.parametrize('seg_method', [0, 1, 4])
+def test_edge_sources(seg_method):
+    data = _gaussian_image((64, 64), 1.0, 30.0, np.eye(2) * 4.0, 100.0)
+    segm = np.ones(data.shape, dtype=np.intp)
+    segm[:, 20:] = 2
+    row = _fit(data, segm=segm, xcen0=1.0, ycen0=30.0, sigma0=2.0,
+               seg_method=seg_method)[0]
+    assert row[6] in {0, 1, 3, 4, 5}
+
+
+def test_local_bkg():
+    data = _make_reference_image('gauss')
+    kwargs = {'xcen0': 31.7, 'ycen0': 32.4, 'sigma0': 3.0}
+    row = _fit(data, **kwargs)[0]
+    row_bkg = _fit(data + 2.0, local_bkg=2.0, **kwargs)[0]
+    assert_allclose(row_bkg, row, rtol=1e-10)
+    assert_allclose(_flux(data + 2.0, row_bkg, local_bkg=2.0),
+                    _flux(data, row), rtol=1e-10)
+
+
+def test_float32():
+    data = _make_reference_image('noisy')
+    kwargs = {'xcen0': 31.7, 'ycen0': 32.4, 'sigma0': 3.0}
+    row64 = _fit(data, **kwargs)[0]
+    row32 = _fit(data.astype(np.float32), **kwargs)[0]
+    assert row32[6] == row64[6]
+    assert_allclose(row32[:6], row64[:6], rtol=1e-5)
+
+
+@pytest.fixture(scope='module')
+def scene():
+    return make_batch_scene()
+
+
+def _scene_inputs(cat):
+    """
+    Build the batch_adaptive_moments inputs for a catalog.
+    """
+    arrays = cat._get_batch_arrays()
+    xcen0 = np.atleast_1d(cat.x_centroid).astype(np.float64)
+    ycen0 = np.atleast_1d(cat.y_centroid).astype(np.float64)
+    sigma0 = np.sqrt(np.atleast_1d(cat.semimajor_axis.value)
+                     * np.atleast_1d(cat.semiminor_axis.value))
+    sigma0[~np.isfinite(sigma0) | (sigma0 <= 0)] = 2.0
+    n_sources = len(xcen0)
+    skip = (~np.isfinite(xcen0) | ~np.isfinite(ycen0)).astype(np.uint8)
+    return {'data': arrays['data'], 'mask': arrays['mask'],
+            'segm': arrays['segm'],
+            'labels': np.ascontiguousarray(cat.labels, dtype=np.intp),
+            'xcen0': xcen0, 'ycen0': ycen0, 'sigma0': sigma0,
+            'local_bkg': np.zeros(n_sources), 'skip': skip}
+
+
+def _call_fit(inp, *, seg_method=4):
+    return batch_adaptive_moments(
+        inp['data'], mask=inp['mask'], segm=inp['segm'],
+        labels=inp['labels'], xcen0=inp['xcen0'], ycen0=inp['ycen0'],
+        sigma0=inp['sigma0'], local_bkg=inp['local_bkg'],
+        skip=inp['skip'], seg_method=seg_method, max_iter=400)
+
+
+def _call_flux(inp, fit, *, seg_method=4):
+    return batch_adaptive_flux(
+        inp['data'], mask=inp['mask'], segm=inp['segm'],
+        labels=inp['labels'], xcen=np.ascontiguousarray(fit[:, 0]),
+        ycen=np.ascontiguousarray(fit[:, 1]),
+        mxx=np.ascontiguousarray(fit[:, 2]),
+        myy=np.ascontiguousarray(fit[:, 3]),
+        mxy=np.ascontiguousarray(fit[:, 4]),
+        local_bkg=inp['local_bkg'], seg_method=seg_method)
+
+
+def test_thread_safety(scene):
+    cat = make_catalog(scene)
+    inp = _scene_inputs(cat)
+
+    def run():
+        fit = _call_fit(inp)
+        return fit, _call_flux(inp, fit)
+
+    expected_fit, expected_flux = run()
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: run(), range(16)))
+    for fit, flux in results:
+        assert_allclose(fit, expected_fit, rtol=0, atol=0, equal_nan=True)
+        assert_allclose(flux, expected_flux, rtol=0, atol=0,
+                        equal_nan=True)
+
+
+@pytest.mark.parametrize('name', ['xcen0', 'ycen0', 'sigma0', 'local_bkg',
+                                  'skip'])
+def test_length_guard(scene, name):
+    cat = make_catalog(scene)
+    inp = _scene_inputs(cat)
+    inp[name] = np.ascontiguousarray(inp[name][:-1])
+    match = f'{name} must have the same length as labels'
+    with pytest.raises(ValueError, match=match):
+        _call_fit(inp)
+
+
+@pytest.mark.parametrize('name', ['mask', 'segm'])
+def test_shape_guard(scene, name):
+    cat = make_catalog(scene)
+    inp = _scene_inputs(cat)
+    fit = _call_fit(inp)
+    inp[name] = np.ascontiguousarray(inp[name][:-1])
+    match = f'{name} must have the same shape as data'
+    with pytest.raises(ValueError, match=match):
+        _call_fit(inp)
+    with pytest.raises(ValueError, match=match):
+        _call_flux(inp, fit)
+
+
+@pytest.mark.parametrize('name', ['xcen', 'ycen', 'mxx', 'myy', 'mxy',
+                                  'local_bkg'])
+def test_flux_length_guard(name):
+    data = _make_reference_image('gauss')
+    kwargs = {key: np.array([1.0]) for key in ('xcen', 'ycen', 'mxx',
+                                               'myy', 'mxy', 'local_bkg')}
+    kwargs[name] = np.array([1.0, 2.0])
+    match = f'{name} must have the same length as labels'
+    with pytest.raises(ValueError, match=match):
+        batch_adaptive_flux(
+            data, mask=np.zeros(data.shape, dtype=np.uint8),
+            segm=np.ones(data.shape, dtype=np.intp),
+            labels=np.array([1], dtype=np.intp), seg_method=0, **kwargs)
+
+
+def test_forced_flux_matches_fit():
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
+    assert_allclose(_flux(data, row), 1000.0, rtol=1e-5)
+
+
+def test_forced_flux_negative():
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
+    flux = _flux(-data, row)
+    assert np.isfinite(flux)
+    assert_allclose(flux, -_flux(data, row), rtol=1e-12)
+
+
+def test_forced_flux_nan():
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0].copy()
+    row[2] = np.nan
+    assert np.isnan(_flux(data, row))
+
+
+@pytest.mark.parametrize('method', ['none', 'mask', 'correct'])
+def test_batch_scene(scene, method):
+    cat = make_catalog(scene, aperture_mask_method=method)
+    inp = _scene_inputs(cat)
+    seg_method = SEG_METHOD_CODES[method]
+    fit = _call_fit(inp, seg_method=seg_method)
+    flux = _call_flux(inp, fit, seg_method=seg_method)
+    assert fit.shape == (len(inp['labels']), 8)
+    assert flux.shape == (len(inp['labels']),)
+
+    status = fit[:, 6]
+    assert np.all(np.isin(status, np.arange(7)))
+    good = status <= 1
+    assert np.any(good)
+    assert np.all(np.isfinite(fit[good, :6]))
+    assert np.all(np.isfinite(flux[good]))
+    assert np.all(np.isnan(fit[~good, :6]))
+    assert np.all(np.isnan(flux[~good]))

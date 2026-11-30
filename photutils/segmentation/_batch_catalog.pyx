@@ -48,7 +48,8 @@ from photutils.aperture._batch_overlap cimport (_circle_pixel_frac,
                                                 _seg_pixel_contributes, real_t,
                                                 seg_t)
 
-__all__ = ['batch_central_moments', 'batch_centroid_win',
+__all__ = ['batch_adaptive_flux', 'batch_adaptive_moments',
+           'batch_central_moments', 'batch_centroid_win',
            'batch_flux_radius_prepare', 'batch_flux_radius_solve',
            'batch_kron_radius', 'batch_local_background',
            'batch_minmax_index', 'batch_moment_err', 'batch_perimeter',
@@ -57,17 +58,32 @@ __all__ = ['batch_central_moments', 'batch_centroid_win',
 
 cdef extern from "math.h" nogil:
     double exp(double x)
+    double log(double x)
     double sqrt(double x)
     double sin(double x)
     double cos(double x)
+    double atan2(double y, double x)
     double floor(double x)
     double ceil(double x)
     double fmax(double x, double y)
     double fmin(double x, double y)
     double fabs(double x)
     bint isfinite(double x)
+    bint isnan(double x)
     double NAN
     double INFINITY
+
+
+# GalSim HSM parameters for the adaptive-moments fit
+# (``galsim.hsm.HSMParams``). The weight is truncated where it falls
+# below one tenth of the convergence threshold.
+cdef double _ADAPTIVE_CONV_THRESHOLD = 1.0e-6
+cdef double _ADAPTIVE_RHO2_MAX = -2.0 * log(
+    _ADAPTIVE_CONV_THRESHOLD / 10.0)
+cdef double _ADAPTIVE_BOUND_CORRECT = 0.25
+cdef double _ADAPTIVE_MAX_SHIFT = 15.0
+cdef double _ADAPTIVE_MAX_MOMENT = 8000.0
+cdef double _ADAPTIVE_MIN_MOMENT = 1.0e-8
 
 
 cdef int _check_length(Py_ssize_t n, Py_ssize_t n_src,
@@ -471,6 +487,539 @@ def batch_centroid_win(const real_t[:, ::1] data, *,
                                  sigma[i], seg_method, compute_err,
                                  max_aper_size, &results[i, 0])
     return results_arr
+
+
+cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
+                                     const unsigned char *mask,
+                                     const seg_t *segm,
+                                     Py_ssize_t nx_data,
+                                     Py_ssize_t ny_data,
+                                     Py_ssize_t label, int seg_method,
+                                     double local_bkg, double x0,
+                                     double y0, double mxx, double mxy,
+                                     double myy, double rho2_max,
+                                     double *sums) noexcept nogil:
+    """
+    Accumulate the elliptical Gaussian-weighted sums of one source.
+
+    This follows GalSim's ``find_ellipmom_1``. The weight is
+    ``exp(-rho**2 / 2)``, where ``rho**2 = (x - mu)^T M^-1 (x - mu)``,
+    with center ``mu = (x0, y0)`` and covariance ``M``. The window
+    holds the pixels with ``rho**2 <= rho2_max``, found row by row
+    from the quadratic ``rho**2 = rho2_max`` and clipped to the image.
+    Masked pixels do not contribute, and neighbor-source pixels are
+    excluded or mirror-corrected per ``seg_method``. Each pixel value
+    has ``local_bkg`` subtracted.
+
+    Writes ``(A, Bx, By, Cxx, Cxy, Cyy, rho4w)`` into ``sums``. These
+    are the sums of ``W * I`` times ``1``, ``dx``, ``dy``, ``dx * dx``,
+    ``dx * dy``, ``dy * dy``, and ``rho**4``, where ``dx`` and ``dy``
+    are the pixel offsets from ``mu``. If ``M`` is not positive
+    definite, all of the sums are NaN.
+
+    Returns
+    -------
+    n_pixels : Py_ssize_t
+        The number of contributing pixels.
+    """
+    cdef Py_ssize_t k
+    cdef double det = mxx * myy - mxy * mxy
+
+    for k in range(7):
+        sums[k] = 0.0
+    # The negated test is also true for NaN moments
+    if not (det > 0.0 and mxx > 0.0 and myy > 0.0):
+        for k in range(7):
+            sums[k] = NAN
+        return 0
+
+    cdef double minv_xx = myy / det
+    cdef double two_minv_xy = -2.0 * mxy / det
+    cdef double minv_yy = mxx / det
+    cdef double inv_2a = 0.5 / minv_xx
+
+    # The window bounding box, clipped to the image. The clipping is
+    # done in floating point before the casts, so that the casts are
+    # always in range.
+    cdef double hx = sqrt(rho2_max * mxx)
+    cdef double hy = sqrt(rho2_max * myy)
+    cdef double fx0 = fmax(0.0, ceil(x0 - hx))
+    cdef double fx1 = fmin(<double>nx_data, floor(x0 + hx) + 1.0)
+    cdef double fy0 = fmax(0.0, ceil(y0 - hy))
+    cdef double fy1 = fmin(<double>ny_data, floor(y0 + hy) + 1.0)
+    # The negated test is also true for a NaN center
+    if not (fx0 < fx1 and fy0 < fy1):
+        return 0
+    cdef Py_ssize_t ix0 = <Py_ssize_t>fx0
+    cdef Py_ssize_t ix1 = <Py_ssize_t>fx1
+    cdef Py_ssize_t iy0 = <Py_ssize_t>fy0
+    cdef Py_ssize_t iy1 = <Py_ssize_t>fy1
+    # The mirror center truncates (x0 + 0.5) toward zero, as in
+    # _centroid_win_source
+    cdef Py_ssize_t ccx = <Py_ssize_t>(x0 + 0.5)
+    cdef Py_ssize_t ccy = <Py_ssize_t>(y0 + 0.5)
+
+    cdef Py_ssize_t n_pixels = 0
+    cdef Py_ssize_t ix, iy, six, siy
+    cdef double ddx, ddy, bq, cq, disc, sqrt_disc, fxa, fxb
+    cdef double minv_yy_ddy2, rho2, wv, wv_dx, wv_dy
+    cdef double a_sum = 0.0, bx = 0.0, by = 0.0
+    cdef double cxx = 0.0, cxy = 0.0, cyy = 0.0, rho4w = 0.0
+
+    for iy in range(iy0, iy1):
+        ddy = iy - y0
+        bq = two_minv_xy * ddy
+        minv_yy_ddy2 = minv_yy * ddy * ddy
+        cq = minv_yy_ddy2 - rho2_max
+        disc = bq * bq - 4.0 * minv_xx * cq
+        if disc < 0.0:
+            continue
+        sqrt_disc = sqrt(disc)
+        fxa = fmax(fx0, ceil(inv_2a * (-bq - sqrt_disc) + x0))
+        fxb = fmin(fx1 - 1.0, floor(inv_2a * (-bq + sqrt_disc) + x0))
+        if fxa > fxb:
+            continue
+        for ix in range(<Py_ssize_t>fxa, <Py_ssize_t>fxb + 1):
+            if mask[iy * nx_data + ix] != 0:
+                continue
+            six = ix
+            siy = iy
+            if (seg_method != 0
+                    and not _seg_pixel_contributes(
+                        segm, mask, nx_data, seg_method, label,
+                        ix, iy, ix0, ix1, iy0, iy1, ccx, ccy,
+                        &six, &siy)):
+                continue
+            ddx = ix - x0
+            rho2 = minv_yy_ddy2 + bq * ddx + minv_xx * ddx * ddx
+            wv = exp(-0.5 * rho2) * (data[siy * nx_data + six]
+                                     - local_bkg)
+            wv_dx = wv * ddx
+            wv_dy = wv * ddy
+            a_sum += wv
+            bx += wv_dx
+            by += wv_dy
+            cxx += wv_dx * ddx
+            cxy += wv_dx * ddy
+            cyy += wv_dy * ddy
+            rho4w += wv * rho2 * rho2
+            n_pixels += 1
+
+    sums[0] = a_sum
+    sums[1] = bx
+    sums[2] = by
+    sums[3] = cxx
+    sums[4] = cxy
+    sums[5] = cyy
+    sums[6] = rho4w
+    return n_pixels
+
+
+cdef inline double _clip_adaptive_step(double step) noexcept nogil:
+    """
+    Clip a normalized adaptive-moments step to the GalSim bound.
+
+    A NaN step is returned unchanged, as in GalSim.
+    """
+    if step > _ADAPTIVE_BOUND_CORRECT:
+        return _ADAPTIVE_BOUND_CORRECT
+    if step < -_ADAPTIVE_BOUND_CORRECT:
+        return -_ADAPTIVE_BOUND_CORRECT
+    return step
+
+
+cdef void _adaptive_moments_source(const real_t *data,
+                                   const unsigned char *mask,
+                                   const seg_t *segm,
+                                   Py_ssize_t nx_data, Py_ssize_t ny_data,
+                                   Py_ssize_t label, int seg_method,
+                                   double local_bkg, double xcen0,
+                                   double ycen0, double sigma0,
+                                   int max_iter,
+                                   double *out) noexcept nogil:
+    """
+    Fit the adaptive (elliptical Gaussian-weighted) moments of a single
+    source.
+
+    The iteration follows GalSim's ``find_ellipmom_2`` step for step,
+    starting from the center ``(xcen0, ycen0)`` and the circular
+    covariance ``sigma0**2``. Writes the 8 output columns ``(x, y, mxx,
+    myy, mxy, rho4, status, n_iter)`` into ``out``. The first six
+    columns are NaN unless the status is 0 (converged) or 1 (not
+    converged within ``max_iter`` iterations).
+    """
+    cdef double x = xcen0
+    cdef double y = ycen0
+    cdef double mxx = sigma0 * sigma0
+    cdef double myy = mxx
+    cdef double mxy = 0.0
+    cdef double rho4 = NAN
+    cdef double sums[7]
+    cdef double amp, two_psi, semi_a2, semi_b2, shiftscale, det
+    cdef double shiftscale0 = 0.0
+    cdef double dx, dy, dxx, dxy, dyy, conv
+    cdef Py_ssize_t n_pixels
+    cdef int n_iter = 0
+    cdef int status
+
+    while True:
+        # Steps 1 and 2. GalSim's find_ellipmom_1 rejects a covariance
+        # that is not positive definite before accumulating.
+        det = mxx * myy - mxy * mxy
+        if not (det > 0.0 and mxx > 0.0 and myy > 0.0):
+            status = 4
+            break
+        n_pixels = _adaptive_accumulate(
+            data, mask, segm, nx_data, ny_data, label, seg_method,
+            local_bkg, x, y, mxx, mxy, myy, _ADAPTIVE_RHO2_MAX, sums)
+
+        # Step 3. The negated test is also true for a NaN amplitude.
+        amp = sums[0]
+        if n_pixels == 0 or not (isfinite(amp) and amp > 0.0):
+            status = 3
+            break
+
+        # Step 4. The minor-axis variance of the weight is computed as
+        # in GalSim.
+        two_psi = atan2(2.0 * mxy, mxx - myy)
+        semi_a2 = (0.5 * ((mxx + myy) + (mxx - myy) * cos(two_psi))
+                   + mxy * sin(two_psi))
+        semi_b2 = mxx + myy - semi_a2
+        if semi_b2 <= 0.0:
+            status = 4
+            break
+        shiftscale = sqrt(semi_b2)
+        if n_iter == 0:
+            shiftscale0 = shiftscale
+
+        # Step 5
+        dx = _clip_adaptive_step(2.0 * sums[1] / (amp * shiftscale))
+        dy = _clip_adaptive_step(2.0 * sums[2] / (amp * shiftscale))
+        dxx = _clip_adaptive_step(
+            4.0 * (sums[3] / amp - 0.5 * mxx) / semi_b2)
+        dxy = _clip_adaptive_step(
+            4.0 * (sums[4] / amp - 0.5 * mxy) / semi_b2)
+        dyy = _clip_adaptive_step(
+            4.0 * (sums[5] / amp - 0.5 * myy) / semi_b2)
+
+        # Step 6. The comparisons are ordered as in GalSim's std::max
+        # calls, so that NaN propagates the same way.
+        conv = fabs(dx) if not fabs(dx) < fabs(dy) else fabs(dy)
+        conv = conv if not conv < fabs(dxx) else fabs(dxx)
+        conv = conv if not conv < fabs(dxy) else fabs(dxy)
+        conv = conv if not conv < fabs(dyy) else fabs(dyy)
+        if shiftscale < shiftscale0:
+            conv *= shiftscale0 / shiftscale
+
+        # Step 7. The fourth moment comes from this (pre-update)
+        # accumulation, as in GalSim.
+        x += dx * shiftscale
+        y += dy * shiftscale
+        mxx += dxx * semi_b2
+        mxy += dxy * semi_b2
+        myy += dyy * semi_b2
+        rho4 = sums[6] / amp
+
+        # Step 8
+        if (fabs(mxx) > _ADAPTIVE_MAX_MOMENT
+                or fabs(mxy) > _ADAPTIVE_MAX_MOMENT
+                or fabs(myy) > _ADAPTIVE_MAX_MOMENT):
+            status = 6
+            break
+        if (fabs(x - xcen0) > _ADAPTIVE_MAX_SHIFT
+                or fabs(y - ycen0) > _ADAPTIVE_MAX_SHIFT):
+            status = 5
+            break
+        det = mxx * myy - mxy * mxy
+        if (fabs(mxx) < _ADAPTIVE_MIN_MOMENT
+                or fabs(myy) < _ADAPTIVE_MIN_MOMENT
+                or det < _ADAPTIVE_MIN_MOMENT
+                or isnan(conv) or isnan(x) or isnan(y) or isnan(mxx)
+                or isnan(mxy) or isnan(myy)):
+            status = 4
+            break
+
+        # Steps 9 and 10
+        n_iter += 1
+        if conv <= _ADAPTIVE_CONV_THRESHOLD:
+            status = 0
+            break
+        if n_iter >= max_iter:
+            status = 1
+            break
+
+    if status <= 1:
+        out[0] = x
+        out[1] = y
+        out[2] = mxx
+        out[3] = myy
+        out[4] = mxy
+        out[5] = rho4
+    else:
+        out[0] = NAN
+        out[1] = NAN
+        out[2] = NAN
+        out[3] = NAN
+        out[4] = NAN
+        out[5] = NAN
+    out[6] = status
+    out[7] = n_iter
+
+
+def batch_adaptive_moments(const real_t[:, ::1] data, *,
+                           const unsigned char[:, ::1] mask,
+                           const seg_t[:, ::1] segm,
+                           const Py_ssize_t[::1] labels,
+                           const double[::1] xcen0,
+                           const double[::1] ycen0,
+                           const double[::1] sigma0,
+                           const double[::1] local_bkg,
+                           const unsigned char[::1] skip,
+                           int seg_method, int max_iter):
+    """
+    Compute adaptive (elliptical Gaussian-weighted) moments for many
+    sources in one call.
+
+    For each source, the center ``mu`` and covariance ``M`` of an
+    elliptical Gaussian weight ``exp(-rho**2 / 2)``, with ``rho**2 =
+    (x - mu)^T M^-1 (x - mu)``, are iterated until the weight matches
+    the source. The iteration follows GalSim's ``find_ellipmom_2``
+    (``galsim.hsm.FindAdaptiveMom``) step for step, including its step
+    bounds, convergence factor, window cutoff, and failure checks, so
+    the results agree with GalSim to within the convergence tolerance
+    of 1e-6. The weight is truncated at ``rho**2 = -2 ln(1e-7)``
+    (about 32.2) and the window is clipped to the image. The pixel sums
+    are accumulated sequentially rather than pairwise.
+
+    Parameters
+    ----------
+    data : 2D ndarray of float32 or float64 (C-contiguous)
+        The data array.
+
+    mask : 2D ndarray of uint8 (C-contiguous)
+        A mask array where nonzero values indicate masked (excluded)
+        pixels. Must have the same shape as ``data``. Any nonzero value
+        excludes the pixel and prevents it from being used as a mirror
+        pixel.
+
+    segm : 2D ndarray of int32 or intp (C-contiguous)
+        The segmentation array where background pixels are zero and
+        sources have positive integer labels. Must have the same shape
+        as ``data``.
+
+    labels : 1D ndarray of intp (C-contiguous)
+        The source label for each source, with shape ``(n_sources,)``.
+
+    xcen0, ycen0 : 1D ndarray of float64 (C-contiguous)
+        The starting centers for each source, with shape
+        ``(n_sources,)``. A source with a nonfinite starting center is
+        skipped.
+
+    sigma0 : 1D ndarray of float64 (C-contiguous)
+        The starting circular weight sigma for each source, with shape
+        ``(n_sources,)``. The starting covariance is ``sigma0**2``
+        times the identity matrix.
+
+    local_bkg : 1D ndarray of float64 (C-contiguous)
+        The local background for each source, with shape
+        ``(n_sources,)``. It is subtracted from every pixel value.
+
+    skip : 1D ndarray of uint8 (C-contiguous)
+        Nonzero for sources to skip, with shape ``(n_sources,)``.
+
+    seg_method : int
+        The segmentation masking method:
+
+        * 0: disables masking
+
+        * 1: excludes neighbor-source pixels
+          (``(seg > 0) & (seg != label)``)
+
+        * 4: replaces neighbor-source pixels with the values mirrored
+          across the (rounded) current center (the symmetric
+          ``'correct'`` method). A neighbor pixel whose mirror falls
+          outside the clipped window bounding box, is itself a
+          neighbor, or is masked is excluded instead of replaced.
+
+    max_iter : int
+        The maximum number of iterations.
+
+    Returns
+    -------
+    result : 2D ndarray of float64
+        The per-source results with shape ``(n_sources, 8)`` and columns
+        ``(x, y, mxx, myy, mxy, rho4, status, n_iter)``. The status
+        codes are:
+
+        * 0: converged
+
+        * 1: not converged within ``max_iter`` iterations. The row holds
+          the last iterate.
+
+        * 2: skipped (``skip`` set or a nonfinite starting center)
+
+        * 3: no usable pixels, or a nonfinite or nonpositive weighted
+          flux
+
+        * 4: a covariance that is not positive definite, is singular
+          (the source is too small), or is NaN
+
+        * 5: a total centroid drift from the starting center larger
+          than 15 pixels
+
+        * 6: a second moment larger than 8000 pixels**2
+
+        Skipped sources get the row ``(nan, nan, nan, nan, nan, nan, 2,
+        0)``. Failed sources (status 3 to 6) have NaN in the first six
+        columns and the number of iterations completed in the last.
+
+    Raises
+    ------
+    ValueError
+        If a per-source array does not have the same length as
+        ``labels``, or if a 2D array does not have the same shape as
+        ``data``.
+    """
+    cdef Py_ssize_t n_src = labels.shape[0]
+    cdef Py_ssize_t ny_data = data.shape[0]
+    cdef Py_ssize_t nx_data = data.shape[1]
+
+    _check_length(xcen0.shape[0], n_src, 'xcen0')
+    _check_length(ycen0.shape[0], n_src, 'ycen0')
+    _check_length(sigma0.shape[0], n_src, 'sigma0')
+    _check_length(local_bkg.shape[0], n_src, 'local_bkg')
+    _check_length(skip.shape[0], n_src, 'skip')
+    _check_shape(mask.shape[0], mask.shape[1], ny_data, nx_data,
+                 'mask', 'data')
+    _check_shape(segm.shape[0], segm.shape[1], ny_data, nx_data,
+                 'segm', 'data')
+
+    results_arr = np.empty((n_src, 8))
+    cdef double[:, ::1] results = results_arr
+
+    cdef Py_ssize_t i, k
+    with nogil:
+        for i in range(n_src):
+            if (skip[i] or not isfinite(xcen0[i])
+                    or not isfinite(ycen0[i])):
+                for k in range(6):
+                    results[i, k] = NAN
+                results[i, 6] = 2.0
+                results[i, 7] = 0.0
+                continue
+            _adaptive_moments_source(&data[0, 0], &mask[0, 0],
+                                     &segm[0, 0], nx_data, ny_data,
+                                     labels[i], seg_method, local_bkg[i],
+                                     xcen0[i], ycen0[i], sigma0[i],
+                                     max_iter, &results[i, 0])
+    return results_arr
+
+
+def batch_adaptive_flux(const real_t[:, ::1] data, *,
+                        const unsigned char[:, ::1] mask,
+                        const seg_t[:, ::1] segm,
+                        const Py_ssize_t[::1] labels,
+                        const double[::1] xcen,
+                        const double[::1] ycen,
+                        const double[::1] mxx,
+                        const double[::1] myy,
+                        const double[::1] mxy,
+                        const double[::1] local_bkg,
+                        int seg_method):
+    """
+    Compute forced adaptive fluxes for many sources in one call.
+
+    For each source, the pixels are weighted by the fixed elliptical
+    Gaussian ``exp(-rho**2 / 2)``, with ``rho**2 = (x - mu)^T M^-1 (x -
+    mu)``, center ``mu = (xcen, ycen)``, and covariance ``M``, and the
+    flux is twice the weighted sum. This is the flux of the best-fit
+    elliptical Gaussian when ``mu`` and ``M`` are the adaptive moments
+    of the source (see `batch_adaptive_moments`). The window, masking,
+    neighbor handling, and local background subtraction are those of
+    one `batch_adaptive_moments` iteration.
+
+    Parameters
+    ----------
+    data : 2D ndarray of float32 or float64 (C-contiguous)
+        The data array.
+
+    mask : 2D ndarray of uint8 (C-contiguous)
+        A mask array where nonzero values indicate masked (excluded)
+        pixels. Must have the same shape as ``data``.
+
+    segm : 2D ndarray of int32 or intp (C-contiguous)
+        The segmentation array where background pixels are zero and
+        sources have positive integer labels. Must have the same shape
+        as ``data``.
+
+    labels : 1D ndarray of intp (C-contiguous)
+        The source label for each source, with shape ``(n_sources,)``.
+
+    xcen, ycen : 1D ndarray of float64 (C-contiguous)
+        The weight centers for each source, with shape
+        ``(n_sources,)``.
+
+    mxx, myy, mxy : 1D ndarray of float64 (C-contiguous)
+        The weight covariance elements for each source, with shape
+        ``(n_sources,)``.
+
+    local_bkg : 1D ndarray of float64 (C-contiguous)
+        The local background for each source, with shape
+        ``(n_sources,)``. It is subtracted from every pixel value.
+
+    seg_method : int
+        The segmentation masking method (see
+        `batch_adaptive_moments`).
+
+    Returns
+    -------
+    result : 1D ndarray of float64
+        The forced flux for each source, with shape ``(n_sources,)``.
+        The flux is NaN where any per-source input is not finite or
+        where the covariance is not positive definite. It is not
+        required to be positive, and it is zero when no pixel
+        contributes.
+
+    Raises
+    ------
+    ValueError
+        If a per-source array does not have the same length as
+        ``labels``, or if a 2D array does not have the same shape as
+        ``data``.
+    """
+    cdef Py_ssize_t n_src = labels.shape[0]
+    cdef Py_ssize_t ny_data = data.shape[0]
+    cdef Py_ssize_t nx_data = data.shape[1]
+
+    _check_length(xcen.shape[0], n_src, 'xcen')
+    _check_length(ycen.shape[0], n_src, 'ycen')
+    _check_length(mxx.shape[0], n_src, 'mxx')
+    _check_length(myy.shape[0], n_src, 'myy')
+    _check_length(mxy.shape[0], n_src, 'mxy')
+    _check_length(local_bkg.shape[0], n_src, 'local_bkg')
+    _check_shape(mask.shape[0], mask.shape[1], ny_data, nx_data,
+                 'mask', 'data')
+    _check_shape(segm.shape[0], segm.shape[1], ny_data, nx_data,
+                 'segm', 'data')
+
+    flux_arr = np.empty(n_src)
+    cdef double[::1] flux = flux_arr
+    cdef double sums[7]
+
+    cdef Py_ssize_t i
+    with nogil:
+        for i in range(n_src):
+            if not (isfinite(xcen[i]) and isfinite(ycen[i])
+                    and isfinite(mxx[i]) and isfinite(myy[i])
+                    and isfinite(mxy[i]) and isfinite(local_bkg[i])):
+                flux[i] = NAN
+                continue
+            _adaptive_accumulate(&data[0, 0], &mask[0, 0], &segm[0, 0],
+                                 nx_data, ny_data, labels[i], seg_method,
+                                 local_bkg[i], xcen[i], ycen[i], mxx[i],
+                                 mxy[i], myy[i], _ADAPTIVE_RHO2_MAX, sums)
+            flux[i] = 2.0 * sums[0]
+    return flux_arr
 
 
 cdef void _kron_radius_source(const real_t *data,
