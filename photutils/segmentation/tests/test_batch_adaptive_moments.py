@@ -96,10 +96,20 @@ def _make_reference_image(name):
     return data
 
 
+def _stack(result):
+    """
+    Stack the (moments, status, n_iter) outputs of
+    batch_adaptive_moments into rows of ``(x, y, mxx, myy, mxy, rho4,
+    status, n_iter)``.
+    """
+    return np.column_stack(result)
+
+
 def _fit(data, *, segm=None, mask=None, labels=(1,), xcen0, ycen0,
          sigma0, local_bkg=0.0, seg_method=0, max_iter=400):
     """
-    Run batch_adaptive_moments with C-contiguous inputs.
+    Run batch_adaptive_moments with C-contiguous inputs and return the
+    stacked rows (see _stack).
     """
     data = np.ascontiguousarray(data)
     if segm is None:
@@ -113,13 +123,13 @@ def _fit(data, *, segm=None, mask=None, labels=(1,), xcen0, ycen0,
         return np.ascontiguousarray(
             np.broadcast_to(np.asarray(value, dtype=float), n_sources))
 
-    return batch_adaptive_moments(
+    return _stack(batch_adaptive_moments(
         data, mask=np.ascontiguousarray(mask, dtype=np.uint8),
         segm=np.ascontiguousarray(segm, dtype=np.intp), labels=labels,
         xcen0=per_source(xcen0), ycen0=per_source(ycen0),
         sigma0=per_source(sigma0), local_bkg=per_source(local_bkg),
         skip=np.zeros(n_sources, dtype=np.uint8), seg_method=seg_method,
-        max_iter=max_iter)
+        max_iter=max_iter))
 
 
 def _flux(data, row, *, local_bkg=0.0, seg_method=0):
@@ -273,26 +283,37 @@ def test_status_codes(case, expected):
     if expected in (0, 7):
         assert np.all(np.isfinite(row[:6]))
         assert row[7] > 0
-    elif expected == 1:
-        assert np.all(np.isfinite(row[:6]))
-        assert row[7] == 3
     else:
         assert np.all(np.isnan(row[:6]))
+    if expected == 1:
+        assert row[7] == 3
     if expected == 2:
         assert row[7] == 0
 
 
-def test_skip_flag():
+def test_output_arrays():
+    """
+    Test the shapes and dtypes of the three output arrays, with one
+    fitted and one skipped source.
+    """
     data = _make_reference_image('gauss')
-    result = batch_adaptive_moments(
+    moments, status, n_iter = batch_adaptive_moments(
         data, mask=np.zeros(data.shape, dtype=np.uint8),
         segm=np.ones(data.shape, dtype=np.intp),
-        labels=np.array([1], dtype=np.intp), xcen0=np.array([31.7]),
-        ycen0=np.array([32.4]), sigma0=np.array([3.0]),
-        local_bkg=np.array([0.0]), skip=np.array([1], dtype=np.uint8),
-        seg_method=0, max_iter=400)
-    expected = [np.nan] * 6 + [2.0, 0.0]
-    assert_allclose(result[0], expected, equal_nan=True)
+        labels=np.array([1, 1], dtype=np.intp),
+        xcen0=np.array([31.7, 31.7]), ycen0=np.array([32.4, 32.4]),
+        sigma0=np.array([3.0, 3.0]), local_bkg=np.array([0.0, 0.0]),
+        skip=np.array([0, 1], dtype=np.uint8), seg_method=0, max_iter=400)
+    assert moments.shape == (2, 6)
+    assert moments.dtype == np.float64
+    assert status.shape == (2,)
+    assert status.dtype == np.intp
+    assert n_iter.shape == (2,)
+    assert n_iter.dtype == np.intp
+    assert np.all(np.isfinite(moments[0]))
+    assert np.all(np.isnan(moments[1]))
+    assert status.tolist() == [0, 2]
+    assert n_iter.tolist() == [GALSIM_REFERENCE['gauss']['n_iter'], 0]
 
 
 def test_neighbor_methods():
@@ -410,11 +431,11 @@ def _scene_inputs(cat):
 
 
 def _call_fit(inp, *, seg_method=4):
-    return batch_adaptive_moments(
+    return _stack(batch_adaptive_moments(
         inp['data'], mask=inp['mask'], segm=inp['segm'],
         labels=inp['labels'], xcen0=inp['xcen0'], ycen0=inp['ycen0'],
         sigma0=inp['sigma0'], local_bkg=inp['local_bkg'],
-        skip=inp['skip'], seg_method=seg_method, max_iter=400)
+        skip=inp['skip'], seg_method=seg_method, max_iter=400))
 
 
 def _call_flux(inp, fit, *, seg_method=4):
@@ -529,6 +550,9 @@ def test_forced_flux_no_pixels():
 def test_batch_scene(scene, method):
     cat = make_catalog(scene, aperture_mask_method=method)
     inp = _scene_inputs(cat)
+    # Every scene source converges, so make two of the fits fail
+    inp['xcen0'][0] = np.nan  # skipped (status 2)
+    inp['sigma0'][1] = 0.0  # singular covariance (status 4)
     seg_method = SEG_METHOD_CODES[method]
     fit = _call_fit(inp, seg_method=seg_method)
     flux = _call_flux(inp, fit, seg_method=seg_method)
@@ -536,8 +560,10 @@ def test_batch_scene(scene, method):
     assert flux.shape == (len(inp['labels']),)
 
     status = fit[:, 6]
-    assert np.all(np.isin(status, np.arange(8)))
-    good = (status <= 1) | (status == 7)
+    assert status[0] == 2
+    assert status[1] == 4
+    assert np.all(np.isin(status[2:], (0, 7)))
+    good = (status == 0) | (status == 7)
     assert np.any(good)
     assert np.all(np.isfinite(fit[good, :6]))
     assert np.all(np.isfinite(flux[good]))

@@ -90,6 +90,10 @@ _LOCAL_BKG_SCALE = 1.5
 # local background of a source with fewer pixels is zero.
 _LOCAL_BKG_MIN_PIXELS = 10
 
+# The maximum number of iterations of the adaptive moments fit. This
+# is the default ``max_mom2_iter`` of ``galsim.hsm.HSMParams``.
+_ADAPTIVE_MAX_ITER = 400
+
 
 class _SegmentValues:
     """
@@ -765,7 +769,8 @@ class SourceCatalog:
     # __getitem__ drops them from the sliced catalog, which recomputes
     # them on demand.
     _recompute_on_slice = ('_flux_radius_optimizer_args',
-                           '_local_background_batch')
+                           '_local_background_batch',
+                           '_adaptive_moments_batch')
 
     @deprecated_renamed_argument('segment_img', 'segmentation_image', '3.0',
                                  until='4.0')
@@ -3123,13 +3128,16 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
-    def _adaptive_moments_results(self):
+    def _adaptive_moments_batch(self):
         """
-        The adaptive moments fit as a 2D array with columns ``(x, y,
-        mxx, myy, mxy, rho4, status, n_iter)`` and shape ``(n_labels,
-        8)``.
+        The adaptive moments kernel output.
 
-        This is the single computation behind the ``*_adaptive``
+        A tuple of the fit as a 2D array with columns ``(x, y, mxx,
+        myy, mxy, rho4)`` and shape ``(n_labels, 6)``, the integer
+        status code of each source, and the integer number of
+        iterations of each source.
+
+        This is the single computation behind the adaptive moments
         properties. See `covariance_adaptive` for the algorithm
         details.
         """
@@ -3156,9 +3164,21 @@ class SourceCatalog:
              'ycen0': y_centroid,
              'sigma0': np.ascontiguousarray(sigma0, dtype=np.float64),
              'local_bkg': local_bkg, 'skip': skip},
+            merge=_concatenate_arrays,
             data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
             seg_method=SEG_METHOD_CODES[self.aperture_mask_method],
-            max_iter=400)
+            max_iter=_ADAPTIVE_MAX_ITER)
+
+    @cached_property
+    @use_detcat
+    def _adaptive_moments_results(self):
+        """
+        The adaptive moments fit as a 2D array with columns ``(x, y,
+        mxx, myy, mxy, rho4)`` and shape ``(n_labels, 6)``.
+
+        The rows are NaN where the fit failed (see `adaptive_status`).
+        """
+        return self._adaptive_moments_batch[0]
 
     @cached_property
     @use_detcat
@@ -3171,10 +3191,7 @@ class SourceCatalog:
 
         * 0: The fit converged.
 
-        * 1: The fit did not converge within 400 iterations. The
-          properties hold the last iterate, which can be unreliable
-          (for example, a collapsed weight). Sources with this status
-          should usually be excluded along with the failures.
+        * 1: The fit did not converge within 400 iterations.
 
         * 2: The source was skipped because its starting centroid is
           not finite.
@@ -3196,11 +3213,13 @@ class SourceCatalog:
           the centroid is pulled inward and the size is
           underestimated).
 
-        The adaptive properties are NaN for the codes 2 through 6.
-        This status is not part of `flags`. The limits for the codes 1,
-        5, and 6 are the defaults of GalSim (see `covariance_adaptive`).
+        The fit failed for the codes 1 through 6, and the other
+        adaptive moments properties are then NaN, except for
+        `n_iter_adaptive`. This status is not part of `flags`. The
+        limits for the codes 1, 5, and 6 are the defaults of GalSim
+        (see `covariance_adaptive`).
         """
-        return self._adaptive_moments_results[:, 6].astype(int)
+        return self._adaptive_moments_batch[1].copy()
 
     @cached_property
     @use_detcat
@@ -3492,14 +3511,14 @@ class SourceCatalog:
         has 0. See `covariance_adaptive` for details about the
         algorithm.
         """
-        return self._adaptive_moments_results[:, 7].astype(int)
+        return self._adaptive_moments_batch[2].copy()
 
     def _make_adaptive_apertures(self, scale):
         """
         Make the adaptive moments elliptical apertures for each source,
         always returned as a list.
         """
-        if not (np.isfinite(scale) and scale > 0):
+        if np.ndim(scale) != 0 or not (np.isfinite(scale) and scale > 0):
             msg = 'scale must be a finite positive number'
             raise ValueError(msg)
 
@@ -3601,19 +3620,18 @@ class SourceCatalog:
             `True` for the sources whose parameters are all finite.
         """
         xycen = self._array('centroid_adaptive')
-        major = self._array('semimajor_axis_adaptive').value
-        minor = self._array('semiminor_axis_adaptive').value
+        flux = self._array('flux_adaptive')
+        # The shape parameters are finite where the centroid is finite
+        valid = np.isfinite(flux) & np.isfinite(xycen[:, 0])
         params = QTable({
-            'flux': self._array('flux_adaptive'),
+            'flux': flux,
             'x_0': xycen[:, 0],
             'y_0': xycen[:, 1],
-            'x_fwhm': gaussian_sigma_to_fwhm * major,
-            'y_fwhm': gaussian_sigma_to_fwhm * minor,
+            'x_fwhm': (gaussian_sigma_to_fwhm
+                       * self._array('semimajor_axis_adaptive').value),
+            'y_fwhm': (gaussian_sigma_to_fwhm
+                       * self._array('semiminor_axis_adaptive').value),
             'theta': self._array('orientation_adaptive').value})
-        values = np.transpose([np.asarray(getattr(params[name], 'value',
-                                                  params[name]))
-                               for name in params.colnames])
-        valid = np.all(np.isfinite(values), axis=1)
         return params, valid
 
     def make_adaptive_models(self):
@@ -3642,9 +3660,7 @@ class SourceCatalog:
                  list of `~photutils.psf.GaussianPSF`
             The model for each source. The model will be `None` where
             the adaptive moments fit failed (see `adaptive_status`)
-            or where `flux_adaptive` is not finite. Sources with an
-            `adaptive_status` of 1 (not converged) have a model made
-            from the last iterate.
+            or where `flux_adaptive` is not finite.
         """
         # Deferred import: photutils.psf pulls in slow scipy submodules
         from photutils.psf import GaussianPSF
@@ -3667,9 +3683,7 @@ class SourceCatalog:
         The image is the sum of the models from `make_adaptive_models`,
         evaluated at the pixel centers. The residuals of the fit are
         the ``data`` minus the model image. Sources where the model
-        is `None` are not included. Sources with an `adaptive_status`
-        of 1 (not converged) are included, so remove them first (e.g.,
-        with `select_labels`) if their last iterate is not wanted.
+        is `None` are not included.
 
         Parameters
         ----------

@@ -524,6 +524,11 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     If ``clipped`` is not NULL, it is set to whether the window
     bounding box extends past the image edge.
 
+    The center must be finite, and the moments must be small enough
+    that ``x0`` and ``y0`` plus the window half-widths fit in a
+    ``Py_ssize_t``. Both drivers of the fit guarantee this through the
+    centroid drift and second moment limits.
+
     Returns
     -------
     n_pixels : Py_ssize_t
@@ -563,8 +568,7 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     cdef double fx1 = fmin(<double>nx_data, rx1)
     cdef double fy0 = fmax(0.0, ry0)
     cdef double fy1 = fmin(<double>ny_data, ry1)
-    # Callers must pass a finite center, which both drivers guarantee.
-    # The negated test also rejects an empty window.
+    # The negated test also rejects an empty window
     if not (fx0 < fx1 and fy0 < fy1):
         return 0
     cdef Py_ssize_t ix0 = <Py_ssize_t>fx0
@@ -644,6 +648,10 @@ cdef double _ellipse_pixel_count(double x0, double y0, double mxx,
     ``_adaptive_accumulate``, so the pixels that it visits are the
     pixels counted here that lie on the image. Zero is returned if
     ``M`` is not positive definite.
+
+    The rows are not clipped to the image, so the run time grows with
+    the square root of ``myy``. The moments must therefore be bounded,
+    as those of a fit are by the second moment limit.
     """
     cdef double det = mxx * myy - mxy * mxy
     # The negated test is also true for NaN moments
@@ -691,26 +699,31 @@ cdef inline double _clip_adaptive_step(double step) noexcept nogil:
     return step
 
 
-cdef void _adaptive_moments_source(const real_t *data,
-                                   const unsigned char *mask,
-                                   const seg_t *segm,
-                                   Py_ssize_t nx_data, Py_ssize_t ny_data,
-                                   Py_ssize_t label, int seg_method,
-                                   double local_bkg, double xcen0,
-                                   double ycen0, double sigma0,
-                                   int max_iter,
-                                   double *out) noexcept nogil:
+cdef int _adaptive_moments_source(const real_t *data,
+                                  const unsigned char *mask,
+                                  const seg_t *segm,
+                                  Py_ssize_t nx_data, Py_ssize_t ny_data,
+                                  Py_ssize_t label, int seg_method,
+                                  double local_bkg, double xcen0,
+                                  double ycen0, double sigma0,
+                                  int max_iter, double *out,
+                                  Py_ssize_t *n_iter_out) noexcept nogil:
     """
     Fit the adaptive (elliptical Gaussian-weighted) moments of a single
     source.
 
     The iteration follows GalSim's ``find_ellipmom_2`` step for step,
     starting from the center ``(xcen0, ycen0)`` and the circular
-    covariance ``sigma0**2``. Writes the 8 output columns ``(x, y, mxx,
-    myy, mxy, rho4, status, n_iter)`` into ``out``. The first six
-    columns are NaN unless the status is 0 (converged), 1 (not
-    converged within ``max_iter`` iterations), or 7 (converged with a
-    window that extends past the image edge).
+    covariance ``sigma0**2``. Writes the 6 output columns ``(x, y, mxx,
+    myy, mxy, rho4)`` into ``out`` and the number of iterations
+    completed into ``n_iter_out``. The columns are NaN unless the
+    status is 0 (converged) or 7 (converged with a window that extends
+    past the image edge).
+
+    Returns
+    -------
+    status : int
+        The status code of the fit (see `batch_adaptive_moments`).
     """
     cdef double x = xcen0
     cdef double y = ycen0
@@ -768,13 +781,11 @@ cdef void _adaptive_moments_source(const real_t *data,
         dyy = _clip_adaptive_step(
             4.0 * (sums[5] / amp - 0.5 * myy) / semi_b2)
 
-        # Step 6. A NaN step makes the updated parameters NaN, which
-        # the step 8 check reports as status 4. The NaN handling of
-        # maximum therefore does not affect the result.
-        conv = fabs(dx) if not fabs(dx) < fabs(dy) else fabs(dy)
-        conv = conv if not conv < fabs(dxx) else fabs(dxx)
-        conv = conv if not conv < fabs(dxy) else fabs(dxy)
-        conv = conv if not conv < fabs(dyy) else fabs(dyy)
+        # Step 6. fmax ignores a NaN step, but a NaN step makes the
+        # updated parameters NaN, which the step 8 check reports as
+        # status 4.
+        conv = fmax(fmax(fabs(dx), fabs(dy)),
+                    fmax(fmax(fabs(dxx), fabs(dxy)), fabs(dyy)))
         if shiftscale < shiftscale0:
             conv *= shiftscale0 / shiftscale
 
@@ -816,7 +827,7 @@ cdef void _adaptive_moments_source(const real_t *data,
             status = 1
             break
 
-    if status <= 1 or status == 7:
+    if status == 0 or status == 7:
         out[0] = x
         out[1] = y
         out[2] = mxx
@@ -830,8 +841,8 @@ cdef void _adaptive_moments_source(const real_t *data,
         out[3] = NAN
         out[4] = NAN
         out[5] = NAN
-    out[6] = status
-    out[7] = n_iter
+    n_iter_out[0] = n_iter
+    return status
 
 
 def batch_adaptive_moments(const real_t[:, ::1] data, *,
@@ -916,15 +927,18 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
 
     Returns
     -------
-    result : 2D ndarray of float64
-        The per-source results with shape ``(n_sources, 8)`` and columns
-        ``(x, y, mxx, myy, mxy, rho4, status, n_iter)``. The status
+    moments : 2D ndarray of float64
+        The per-source results with shape ``(n_sources, 6)`` and columns
+        ``(x, y, mxx, myy, mxy, rho4)``. The row is NaN unless the
+        status is 0 or 7.
+
+    status : 1D ndarray of intp
+        The status code of each fit, with shape ``(n_sources,)``. The
         codes are:
 
         * 0: converged
 
-        * 1: not converged within ``max_iter`` iterations. The row holds
-          the last iterate.
+        * 1: not converged within ``max_iter`` iterations
 
         * 2: skipped (``skip`` set or a nonfinite starting center)
 
@@ -943,9 +957,10 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
           iteration extends past the image edge, so the results may be
           biased
 
-        Skipped sources get the row ``(nan, nan, nan, nan, nan, nan, 2,
-        0)``. Failed sources (status 3 to 6) have NaN in the first six
-        columns and the number of iterations completed in the last.
+    n_iter : 1D ndarray of intp
+        The number of iterations completed by each fit, with shape
+        ``(n_sources,)``. It is ``max_iter`` for status 1 and 0 for
+        skipped sources.
 
     Raises
     ------
@@ -968,8 +983,12 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
     _check_shape(segm.shape[0], segm.shape[1], ny_data, nx_data,
                  'segm', 'data')
 
-    results_arr = np.empty((n_src, 8))
+    results_arr = np.empty((n_src, 6))
+    status_arr = np.empty(n_src, dtype=np.intp)
+    n_iter_arr = np.empty(n_src, dtype=np.intp)
     cdef double[:, ::1] results = results_arr
+    cdef Py_ssize_t[::1] status = status_arr
+    cdef Py_ssize_t[::1] n_iter = n_iter_arr
 
     cdef Py_ssize_t i, k
     with nogil:
@@ -978,15 +997,14 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
                     or not isfinite(ycen0[i])):
                 for k in range(6):
                     results[i, k] = NAN
-                results[i, 6] = 2.0
-                results[i, 7] = 0.0
+                status[i] = 2
+                n_iter[i] = 0
                 continue
-            _adaptive_moments_source(&data[0, 0], &mask[0, 0],
-                                     &segm[0, 0], nx_data, ny_data,
-                                     labels[i], seg_method, local_bkg[i],
-                                     xcen0[i], ycen0[i], sigma0[i],
-                                     max_iter, &results[i, 0])
-    return results_arr
+            status[i] = _adaptive_moments_source(
+                &data[0, 0], &mask[0, 0], &segm[0, 0], nx_data, ny_data,
+                labels[i], seg_method, local_bkg[i], xcen0[i], ycen0[i],
+                sigma0[i], max_iter, &results[i, 0], &n_iter[i])
+    return results_arr, status_arr, n_iter_arr
 
 
 def batch_adaptive_flux(const real_t[:, ::1] data, *,

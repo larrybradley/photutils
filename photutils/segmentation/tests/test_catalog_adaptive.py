@@ -62,7 +62,7 @@ def scene():
 
 def _driver_values(cat):
     """
-    Compute every property value directly from the two drivers.
+    Compute every property value directly from the three drivers.
     """
     arrays = cat._get_batch_arrays()
     x_cen = cat.x_centroid
@@ -73,7 +73,7 @@ def _driver_values(cat):
     local_bkg = np.zeros(cat.n_labels)
     seg_method = SEG_METHOD_CODES[cat.aperture_mask_method]
     labels = np.ascontiguousarray(cat.labels, dtype=np.intp)
-    fit = batch_adaptive_moments(
+    fit, status, n_iter = batch_adaptive_moments(
         arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
         labels=labels, xcen0=x_cen, ycen0=y_cen, sigma0=sigma0,
         local_bkg=local_bkg, skip=skip, seg_method=seg_method,
@@ -116,9 +116,9 @@ def _driver_values(cat):
         'e2_adaptive': 2 * mxy / (mxx + myy),
         'flux_adaptive': flux,
         'rho4_adaptive': fit[:, 5],
-        'adaptive_status': fit[:, 6].astype(int),
+        'adaptive_status': status,
         'masked_fraction_adaptive': masked_fraction,
-        'n_iter_adaptive': fit[:, 7].astype(int),
+        'n_iter_adaptive': n_iter,
     }
 
 
@@ -238,6 +238,26 @@ def test_catalog_adaptive_slicing(scene):
                         equal_nan=True, err_msg=name)
     assert np.ndim(scalar.sigma_adaptive.value) == 0
 
+    # The status and iteration count are first read on the sliced
+    # catalog, after the parent cached only the fit
+    parent = make_catalog(scene)
+    assert parent.sigma_adaptive is not None
+    sliced = parent[2:6]
+    assert_array_equal(sliced.adaptive_status, cat.adaptive_status[2:6])
+    assert_array_equal(sliced.n_iter_adaptive, cat.n_iter_adaptive[2:6])
+
+
+def test_catalog_adaptive_n_threads(scene):
+    cat = make_catalog(scene)
+    for n_threads in (2, 4):
+        threaded = SourceCatalog(scene['data'], scene['segm'],
+                                 error=scene['error'], mask=scene['mask'],
+                                 n_threads=n_threads)
+        for name in PROPERTY_NAMES:
+            assert_allclose(_value(getattr(threaded, name)),
+                            _value(getattr(cat, name)), rtol=0, atol=0,
+                            equal_nan=True, err_msg=name)
+
 
 def test_catalog_adaptive_detcat(scene):
     data = scene['data']
@@ -254,6 +274,26 @@ def test_catalog_adaptive_detcat(scene):
     assert np.any(np.isfinite(cat_det.flux_adaptive))
     assert_allclose(cat.flux_adaptive, 2 * cat_det.flux_adaptive,
                     rtol=1e-12, equal_nan=True)
+
+
+def test_catalog_adaptive_not_converged(monkeypatch):
+    """
+    Test that a fit that does not converge has status 1 and NaN
+    properties.
+    """
+    monkeypatch.setattr('photutils.segmentation.catalog._ADAPTIVE_MAX_ITER',
+                        2)
+    cov = np.array([[9.0, 2.0], [2.0, 5.0]])
+    cat = _single_source_catalog(_gaussian_image(cov))
+    assert_array_equal(cat.adaptive_status, 1)
+    assert_array_equal(cat.n_iter_adaptive, 2)
+    for name in PROPERTY_NAMES:
+        if name in ('adaptive_status', 'n_iter_adaptive'):
+            continue
+        assert np.all(np.isnan(_value(getattr(cat, name)))), name
+    assert cat.make_adaptive_apertures() == [None]
+    assert cat.make_adaptive_models() == [None]
+    assert_array_equal(cat.make_adaptive_model_image(), 0.0)
 
 
 def test_catalog_adaptive_local_bkg():
@@ -316,6 +356,7 @@ def test_adaptive_not_triggered_by_defaults(scene):
     cat = make_catalog(scene)
     cat.to_table()
     assert cat.flags is not None
+    assert '_adaptive_moments_batch' not in cat.__dict__
     assert '_adaptive_moments_results' not in cat.__dict__
     assert 'flux_adaptive' not in cat.__dict__
     assert not set(PROPERTY_NAMES) & set(cat.default_columns)
@@ -385,7 +426,8 @@ def test_make_adaptive_apertures_detcat(scene):
         assert aperture.b == aperture_det.b
 
 
-@pytest.mark.parametrize('scale', [0.0, -1.0, np.nan, np.inf])
+@pytest.mark.parametrize('scale', [0.0, -1.0, np.nan, np.inf,
+                                   np.array([1.0, 2.0])])
 def test_make_adaptive_apertures_invalid_scale(scene, scale):
     cat = make_catalog(scene)
     match = 'scale must be a finite positive number'

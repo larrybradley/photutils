@@ -895,9 +895,10 @@ The adaptive properties have the suffix ``_adaptive``. They are
 `~photutils.segmentation.SourceCatalog.e2_adaptive`,
 `~photutils.segmentation.SourceCatalog.flux_adaptive`,
 `~photutils.segmentation.SourceCatalog.rho4_adaptive`,
-`~photutils.segmentation.SourceCatalog.adaptive_status`,
 `~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`, and
-`~photutils.segmentation.SourceCatalog.n_iter_adaptive`. The size
+`~photutils.segmentation.SourceCatalog.n_iter_adaptive`. The
+`~photutils.segmentation.SourceCatalog.adaptive_status` property gives
+the status code of each fit. The size
 `~photutils.segmentation.SourceCatalog.sigma_adaptive` is the fourth
 root of the determinant of the covariance matrix. The distortion
 components
@@ -943,13 +944,12 @@ more than 15 pixels (5), or grew a second moment above 8000 pixels
 squared (6). A status of 7 means the fit converged, but its weight
 window extends past the image edge (see below). See
 `~photutils.segmentation.SourceCatalog.adaptive_status`
-for details. For status 1, the properties hold the last iterate, which
-can be unreliable, so exclude those sources along with the failures.
-The status is not part of the ``flags``. The limits of 400 iterations,
-a 15 pixel centroid drift, and a second moment of 8000 pixels squared
-are the defaults of GalSim's ``HSMParams`` (Rowe et al. 2015, Astronomy
-and Computing, 10, 121). They are in pixels, so the fit of a very large
-source (with a sigma of tens of pixels or more) can fail.
+for details. The status is not part of the ``flags``. The limits
+of 400 iterations, a 15 pixel centroid drift, and a second moment of
+8000 pixels squared are the defaults of GalSim's ``HSMParams`` (Rowe
+et al. 2015, Astronomy and Computing, 10, 121). They are in pixels, so
+the fit of a very large source (with a sigma of tens of pixels or more)
+can fail.
 
 The weight window is clipped at the image edge, and masked pixels do
 not contribute. The adaptive moments of sources near the image edge or
@@ -1006,17 +1006,15 @@ it can be plotted with
 `~photutils.segmentation.SourceCatalog.plot_adaptive_apertures`. The
 ``scale`` keyword sets the size of the ellipse in units of the Gaussian
 standard deviation. The default of 1 is the 1-sigma ellipse. No
-aperture is made where the fit failed, but the last iterate of a fit
-that did not converge (status 1) is included, so select the sources
-by their status first. Here we keep the converged fits (status 0 and
-7) and compare their 3-sigma ellipses with the Kron apertures. The Kron
-aperture is a photometry aperture that is scaled to enclose most of
-the light of the source, while the adaptive ellipse traces the shape
-of the best-fit Gaussian. For a Gaussian source, the default Kron
-aperture (``kron_params[0] = 2.5``) is about 2.5 * sqrt(pi / 2), or
-3.1, times the Gaussian standard deviation, so the two ellipses have
-nearly the same size, and the comparison shows the differences in
-their shapes and orientations:
+aperture is made where the fit failed. Here we keep the converged fits
+(status 0 and 7) and compare their 3-sigma ellipses with the Kron
+apertures. The Kron aperture is a photometry aperture that is scaled
+to enclose most of the light of the source, while the adaptive ellipse
+traces the shape of the best-fit Gaussian. For a Gaussian source,
+the default Kron aperture (``kron_params[0] = 2.5``) is about 2.5 *
+sqrt(pi / 2), or 3.1, times the Gaussian standard deviation, so the
+two ellipses have nearly the same size, and the comparison shows the
+differences in their shapes and orientations:
 
 .. doctest-skip::
 
