@@ -164,7 +164,7 @@ def test_catalog_adaptive_accuracy():
         ratios.append(cat.sigma_adaptive[i].value / true_sigma[j])
         delta_e.append(np.hypot(cat.e1_adaptive[i] - true_e1[j],
                                 cat.e2_adaptive[i] - true_e2[j]))
-    assert len(ratios) > 40
+    assert len(ratios) > 30
     assert abs(np.median(ratios) - 1.0) < 0.01
     assert np.median(np.abs(delta_e)) < 0.06
 
@@ -182,6 +182,20 @@ def test_catalog_adaptive_vs_isophotal():
                     cat.semimajor_axis.value, rtol=0.01)
     assert_allclose(cat.semiminor_axis_adaptive.value,
                     cat.semiminor_axis.value, rtol=0.01)
+
+
+def test_catalog_adaptive_edge_status():
+    """
+    Test that a converged fit whose window extends past the image edge
+    has status 7 with finite properties.
+    """
+    cov = np.eye(2) * 4.0
+    interior = _single_source_catalog(_gaussian_image(cov))
+    edge = _single_source_catalog(_gaussian_image(cov, center=(3.0, 30.0)))
+    assert interior.adaptive_status == 0
+    assert edge.adaptive_status == 7
+    assert np.isfinite(edge.sigma_adaptive)
+    assert np.isfinite(edge.flux_adaptive)
 
 
 def test_catalog_adaptive_slicing(scene):

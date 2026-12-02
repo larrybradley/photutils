@@ -3197,6 +3197,12 @@ class SourceCatalog:
 
         * 6: A second moment exceeded 8000 pixels squared.
 
+        * 7: The fit converged, but the weight window of the final
+          iteration extends past the image edge. The window is clipped
+          at the edge, so the properties can be biased (for example,
+          the centroid is pulled inward and the size is
+          underestimated).
+
         The adaptive properties are NaN for the codes 2 through 6.
         This status is not part of `flags`.
         """
@@ -3291,9 +3297,10 @@ class SourceCatalog:
 
         The weight window is clipped at the image edge, and masked
         pixels do not contribute. The adaptive moments of sources near
-        the image edge or near masked pixels are therefore biased,
-        even when `adaptive_status` is 0. Use the ``edge_touch`` flag
-        of `flags` to identify sources that touch the image edge.
+        the image edge or near masked pixels are therefore biased. A
+        converged fit whose weight window extends past the image edge
+        has an `adaptive_status` of 7. A fit affected by masked pixels
+        is not flagged.
         """
         return self._covariance_adaptive * u.pix**2
 

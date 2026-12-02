@@ -498,7 +498,8 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
                                      double local_bkg, double x0,
                                      double y0, double mxx, double mxy,
                                      double myy, double rho2_max,
-                                     double *sums) noexcept nogil:
+                                     double *sums,
+                                     bint *clipped) noexcept nogil:
     """
     Accumulate the elliptical Gaussian-weighted sums of one source.
 
@@ -517,6 +518,9 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     are the pixel offsets from ``mu``. If ``M`` is not positive
     definite, all of the sums are NaN.
 
+    If ``clipped`` is not NULL, it is set to whether the window
+    bounding box extends past the image edge.
+
     Returns
     -------
     n_pixels : Py_ssize_t
@@ -527,6 +531,8 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
 
     for k in range(7):
         sums[k] = 0.0
+    if clipped != NULL:
+        clipped[0] = False
     # The negated test is also true for NaN moments
     if not (det > 0.0 and mxx > 0.0 and myy > 0.0):
         for k in range(7):
@@ -543,10 +549,17 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     # always in range.
     cdef double hx = sqrt(rho2_max * mxx)
     cdef double hy = sqrt(rho2_max * myy)
-    cdef double fx0 = fmax(0.0, ceil(x0 - hx))
-    cdef double fx1 = fmin(<double>nx_data, floor(x0 + hx) + 1.0)
-    cdef double fy0 = fmax(0.0, ceil(y0 - hy))
-    cdef double fy1 = fmin(<double>ny_data, floor(y0 + hy) + 1.0)
+    cdef double rx0 = ceil(x0 - hx)
+    cdef double rx1 = floor(x0 + hx) + 1.0
+    cdef double ry0 = ceil(y0 - hy)
+    cdef double ry1 = floor(y0 + hy) + 1.0
+    if clipped != NULL:
+        clipped[0] = (rx0 < 0.0 or rx1 > nx_data or ry0 < 0.0
+                      or ry1 > ny_data)
+    cdef double fx0 = fmax(0.0, rx0)
+    cdef double fx1 = fmin(<double>nx_data, rx1)
+    cdef double fy0 = fmax(0.0, ry0)
+    cdef double fy1 = fmin(<double>ny_data, ry1)
     # Callers must pass a finite center, which both drivers guarantee.
     # The negated test also rejects an empty window.
     if not (fx0 < fx1 and fy0 < fy1):
@@ -646,8 +659,9 @@ cdef void _adaptive_moments_source(const real_t *data,
     starting from the center ``(xcen0, ycen0)`` and the circular
     covariance ``sigma0**2``. Writes the 8 output columns ``(x, y, mxx,
     myy, mxy, rho4, status, n_iter)`` into ``out``. The first six
-    columns are NaN unless the status is 0 (converged) or 1 (not
-    converged within ``max_iter`` iterations).
+    columns are NaN unless the status is 0 (converged), 1 (not
+    converged within ``max_iter`` iterations), or 7 (converged with a
+    window that extends past the image edge).
     """
     cdef double x = xcen0
     cdef double y = ycen0
@@ -660,6 +674,7 @@ cdef void _adaptive_moments_source(const real_t *data,
     cdef double shiftscale0 = 0.0
     cdef double dx, dy, dxx, dxy, dyy, conv
     cdef Py_ssize_t n_pixels
+    cdef bint clipped = False
     cdef int n_iter = 0
     cdef int status
 
@@ -672,7 +687,8 @@ cdef void _adaptive_moments_source(const real_t *data,
             break
         n_pixels = _adaptive_accumulate(
             data, mask, segm, nx_data, ny_data, label, seg_method,
-            local_bkg, x, y, mxx, mxy, myy, _ADAPTIVE_RHO2_MAX, sums)
+            local_bkg, x, y, mxx, mxy, myy, _ADAPTIVE_RHO2_MAX, sums,
+            &clipped)
 
         # Step 3. The negated test is also true for a NaN amplitude.
         amp = sums[0]
@@ -741,16 +757,17 @@ cdef void _adaptive_moments_source(const real_t *data,
             status = 4
             break
 
-        # Steps 9 and 10
+        # Steps 9 and 10. A converged fit whose final window extends
+        # past the image edge has status 7.
         n_iter += 1
         if conv <= _ADAPTIVE_CONV_THRESHOLD:
-            status = 0
+            status = 7 if clipped else 0
             break
         if n_iter >= max_iter:
             status = 1
             break
 
-    if status <= 1:
+    if status <= 1 or status == 7:
         out[0] = x
         out[1] = y
         out[2] = mxx
@@ -790,8 +807,10 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
     bounds, convergence factor, window cutoff, and failure checks, so
     the results agree with GalSim to within the convergence tolerance
     of 1e-6. The weight is truncated at ``rho**2 = -2 ln(1e-7)``
-    (about 32.2) and the window is clipped to the image. The pixel sums
-    are accumulated sequentially rather than pairwise.
+    (about 32.2) and the window is clipped to the image. A converged
+    source whose final window extends past the image edge has status
+    7. The pixel sums are accumulated sequentially rather than
+    pairwise.
 
     Parameters
     ----------
@@ -870,6 +889,10 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
           than 15 pixels
 
         * 6: a second moment larger than 8000 pixels**2
+
+        * 7: converged, but the window bounding box of the final
+          iteration extends past the image edge, so the results may be
+          biased
 
         Skipped sources get the row ``(nan, nan, nan, nan, nan, nan, 2,
         0)``. Failed sources (status 3 to 6) have NaN in the first six
@@ -1019,7 +1042,8 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
             _adaptive_accumulate(&data[0, 0], &mask[0, 0], &segm[0, 0],
                                  nx_data, ny_data, labels[i], seg_method,
                                  local_bkg[i], xcen[i], ycen[i], mxx[i],
-                                 mxy[i], myy[i], _ADAPTIVE_RHO2_MAX, sums)
+                                 mxy[i], myy[i], _ADAPTIVE_RHO2_MAX, sums,
+                                 NULL)
             flux[i] = 2.0 * sums[0]
     return flux_arr
 

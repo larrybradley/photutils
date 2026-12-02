@@ -936,39 +936,39 @@ or a nonpositive or nonfinite weighted flux (3, the common case for
 faint sources), had moments that were not positive definite, were
 singular (the source is too small), or were NaN (4), moved the centroid
 more than 15 pixels (5), or grew a second moment above 8000 pixels
-squared (6). See `~photutils.segmentation.SourceCatalog.adaptive_status`
+squared (6). A status of 7 means the fit converged, but its weight
+window extends past the image edge (see below). See
+`~photutils.segmentation.SourceCatalog.adaptive_status`
 for details. For status 1, the properties hold the last iterate, which
 can be unreliable, so exclude those sources along with the failures.
 The status is not part of the ``flags``.
 
 The weight window is clipped at the image edge, and masked pixels do
 not contribute. The adaptive moments of sources near the image edge or
-near masked pixels are therefore biased, even when the status is 0. For
-example, the center of such a source is pulled inward and its size is
-underestimated. Check the ``edge_touch`` flag of
-`~photutils.segmentation.SourceCatalog.flags` and exclude those sources
-when you need unbiased shapes.
+near masked pixels are therefore biased. For example, the center of
+such a source is pulled inward and its size is underestimated. A
+converged fit whose weight window extends past the image edge has a
+status of 7. Exclude those sources when you need unbiased shapes. A
+fit affected by masked pixels is not flagged.
 
 The adaptive properties are not default table columns. Here we measure
-the first three sources of the ``adaptive_cat`` catalog that do not
-touch the image edge::
+the first three sources of the ``adaptive_cat`` catalog whose fits
+converged with a status of 0::
 
     >>> import numpy as np
     >>> adaptive_cat = SourceCatalog(data, segment_map,
     ...                              convolved_data=convolved_data)
-    >>> interior = [label for label, names
-    ...             in adaptive_cat.decode_flags().items()
-    ...             if 'edge_touch' not in names]
-    >>> interior_cat = adaptive_cat.select_labels(interior[:3])
-    >>> print(interior_cat.labels)
-    [3 4 5]
-    >>> print(np.round(interior_cat.sigma_adaptive.value, 2))
-    [2.75 3.14 3.61]
-    >>> print(np.round(interior_cat.e1_adaptive, 2))
-    [-0.04 -0.28 -0.29]
-    >>> print(np.round(interior_cat.e2_adaptive, 2))
-    [-0.82  0.54 -0.18]
-    >>> print(interior_cat.adaptive_status)
+    >>> converged = adaptive_cat.labels[adaptive_cat.adaptive_status == 0]
+    >>> converged_cat = adaptive_cat.select_labels(converged[:3])
+    >>> print(converged_cat.labels)
+    [6 7 8]
+    >>> print(np.round(converged_cat.sigma_adaptive.value, 2))
+    [2.28 3.49 2.21]
+    >>> print(np.round(converged_cat.e1_adaptive, 2))
+    [ 0.65 -0.6  -0.11]
+    >>> print(np.round(converged_cat.e2_adaptive, 2))
+    [ 0.12 -0.02  0.32]
+    >>> print(converged_cat.adaptive_status)
     [0 0 0]
 
 The `~photutils.segmentation.SourceCatalog.flux_adaptive` property

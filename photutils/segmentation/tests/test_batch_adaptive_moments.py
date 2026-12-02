@@ -229,6 +229,10 @@ def _status_case(case):
     flat image is about ``M``, so every iteration grows ``M`` by the
     maximum step until it exceeds 8000 pixels**2 (status 6). The image
     is large enough that the window is never clipped.
+
+    The ``clipped`` case is a source 3 pixels from the left image edge.
+    The fit converges, but the weight window extends past the edge
+    (status 7).
     """
     gauss = _make_reference_image('gauss')
     kwargs = {'xcen0': 31.7, 'ycen0': 32.4, 'sigma0': 3.0}
@@ -249,6 +253,9 @@ def _status_case(case):
                           {'xcen0': 60.0, 'ycen0': 60.0, 'sigma0': 20.0}),
         'huge': lambda: (np.ones((1000, 1000)),
                          {'xcen0': 500.0, 'ycen0': 500.0, 'sigma0': 50.0}),
+        'clipped': lambda: (_gaussian_image((64, 64), 3.0, 32.0,
+                                            np.eye(2) * 4.0, 100.0),
+                            {'xcen0': 3.0, 'ycen0': 32.0, 'sigma0': 2.0}),
     }
     return cases[case]()
 
@@ -257,12 +264,12 @@ def _status_case(case):
                          [('converged', 0), ('not_converged', 1),
                           ('skipped', 2), ('all_masked', 3),
                           ('negative', 3), ('delta', 4), ('drift', 5),
-                          ('huge', 6)])
+                          ('huge', 6), ('clipped', 7)])
 def test_status_codes(case, expected):
     data, kwargs = _status_case(case)
     row = _fit(data, **kwargs)[0]
     assert row[6] == expected
-    if expected == 0:
+    if expected in (0, 7):
         assert np.all(np.isfinite(row[:6]))
         assert row[7] > 0
     elif expected == 1:
@@ -319,8 +326,8 @@ def test_edge_sources(seg_method):
     """
     Test that the weight window is clipped at the image edge.
 
-    A source at x=1 with sigma=2 still reports status 0, but the clipped
-    window biases the center inward and the second moment low. The
+    A source at x=1 with sigma=2 converges with status 7, and the
+    clipped window biases the center inward and the second moment low. The
     neighbor label boundary at x=20 lies outside the window, so all
     seg_methods give the same row.
     """
@@ -329,7 +336,7 @@ def test_edge_sources(seg_method):
     segm[:, 20:] = 2
     row = _fit(data, segm=segm, xcen0=1.0, ycen0=30.0, sigma0=2.0,
                seg_method=seg_method)[0]
-    assert row[6] == 0
+    assert row[6] == 7
     assert row[0] > 1.0
     assert row[2] < 4.0
 
@@ -528,8 +535,8 @@ def test_batch_scene(scene, method):
     assert flux.shape == (len(inp['labels']),)
 
     status = fit[:, 6]
-    assert np.all(np.isin(status, np.arange(7)))
-    good = status <= 1
+    assert np.all(np.isin(status, np.arange(8)))
+    good = (status <= 1) | (status == 7)
     assert np.any(good)
     assert np.all(np.isfinite(fit[good, :6]))
     assert np.all(np.isfinite(flux[good]))
