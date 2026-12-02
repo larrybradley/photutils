@@ -957,9 +957,14 @@ converged fit whose weight window extends past the image edge has a
 status of 7. Exclude those sources when you need unbiased shapes. A
 fit affected by masked pixels is not flagged.
 
-The adaptive properties are not default table columns. Here we measure
-the first three sources of the ``adaptive_cat`` catalog whose fits
-converged with a status of 0::
+The adaptive properties are not default table columns. Here we use
+the deblended segmentation image (``segment_map``) made with
+`~photutils.segmentation.SourceFinder` above. Deblending matters for
+the adaptive moments because the weight window extends beyond the
+source segment. The ``aperture_mask_method`` keyword handles only the
+pixels of other segments, so two blended sources in one segment would
+be fit as a single source. We measure the first three sources whose
+fits converged with a status of 0::
 
     >>> import numpy as np
     >>> adaptive_cat = SourceCatalog(data, segment_map,
@@ -997,31 +1002,36 @@ it can be plotted with
 standard deviation. The default of 1 is the 1-sigma ellipse. No
 aperture is made where the fit failed, but the last iterate of a fit
 that did not converge (status 1) is included, so select the sources
-by their status before plotting. Here we plot the 2-sigma ellipses of
-the converged sources in white and of the sources whose weight window
-extends past the image edge (status 7) in red:
+by their status first. Here we keep the converged fits (status 0 and
+7) and compare their 2-sigma ellipses with the Kron apertures. The Kron
+aperture is a photometry aperture that is scaled to enclose most of
+the light of the source, while the adaptive ellipse traces the shape of
+the best-fit Gaussian:
 
 .. doctest-skip::
 
     >>> import matplotlib.pyplot as plt
     >>> from astropy.visualization import simple_norm
+    >>> good = np.isin(adaptive_cat.adaptive_status, (0, 7))
+    >>> fit_cat = adaptive_cat.select_labels(adaptive_cat.labels[good])
     >>> norm = simple_norm(data, 'sqrt', percent=99.5)
     >>> fig, ax = plt.subplots(figsize=(10, 6.5))
     >>> ax.imshow(data, norm=norm, origin='lower')
-    >>> status = adaptive_cat.adaptive_status
-    >>> for code, color in ((0, 'white'), (7, 'red')):
-    ...     labels = adaptive_cat.labels[status == code]
-    ...     sub_cat = adaptive_cat.select_labels(labels)
-    ...     sub_cat.plot_adaptive_apertures(ax=ax, scale=2.0, color=color)
+    >>> kron = fit_cat.plot_kron_apertures(ax=ax, color='white', lw=1.5)
+    >>> adaptive = fit_cat.plot_adaptive_apertures(ax=ax, scale=2.0,
+    ...                                            color='C1', lw=1.5)
+    >>> ax.legend(handles=[kron[0], adaptive[0]],
+    ...           labels=['Kron aperture', 'Adaptive 2-sigma ellipse'])
 
 .. plot::
 
     import matplotlib.pyplot as plt
+    import numpy as np
     from astropy.convolution import convolve
     from astropy.visualization import simple_norm
     from photutils.background import Background2D, MedianBackground
     from photutils.datasets import make_100gaussians_image
-    from photutils.segmentation import (SourceCatalog, detect_sources,
+    from photutils.segmentation import (SourceCatalog, SourceFinder,
                                         make_2dgaussian_kernel)
 
     data = make_100gaussians_image()
@@ -1032,19 +1042,26 @@ extends past the image edge (status 7) in red:
     threshold = 1.5 * bkg.background_rms
     kernel = make_2dgaussian_kernel(3.0, size=5)
     convolved_data = convolve(data, kernel)
-    segment_map = detect_sources(convolved_data, threshold, n_pixels=10)
+    finder = SourceFinder(n_pixels=10)
+    segment_map = finder(convolved_data, threshold)
     adaptive_cat = SourceCatalog(data, segment_map,
                                  convolved_data=convolved_data)
-
+    good = np.isin(adaptive_cat.adaptive_status, (0, 7))
+    fit_cat = adaptive_cat.select_labels(adaptive_cat.labels[good])
     norm = simple_norm(data, 'sqrt', percent=99.5)
-    fig, ax = plt.subplots(figsize=(10, 6.5))
-    ax.imshow(data, norm=norm, origin='lower')
-    ax.set_title('Data with 2-sigma adaptive moments ellipses')
-    status = adaptive_cat.adaptive_status
-    for code, color in ((0, 'white'), (7, 'red')):
-        labels = adaptive_cat.labels[status == code]
-        sub_cat = adaptive_cat.select_labels(labels)
-        sub_cat.plot_adaptive_apertures(ax=ax, scale=2.0, color=color)
+
+    fig, (ax1, ax2) = plt.subplots(nrows=2, figsize=(10, 13))
+    for ax in (ax1, ax2):
+        ax.imshow(data, norm=norm, origin='lower')
+        kron = fit_cat.plot_kron_apertures(ax=ax, color='white', lw=1.5)
+        adaptive = fit_cat.plot_adaptive_apertures(ax=ax, scale=2.0,
+                                                   color='C1', lw=1.5)
+    ax1.legend(handles=[kron[0], adaptive[0]],
+               labels=['Kron aperture', 'Adaptive 2-sigma ellipse'])
+    ax1.set_title('Kron apertures and adaptive moments ellipses')
+    ax2.set_xlim(150, 330)
+    ax2.set_ylim(80, 200)
+    ax2.set_title('Zoomed view')
     fig.tight_layout()
 
 The fitted Gaussian of each source is available as a
@@ -1057,12 +1074,10 @@ evaluated at the pixel centers, as the adaptive moments are measured.
 `~photutils.segmentation.SourceCatalog.make_adaptive_model_image`
 sums the models into an image, and the residual image (the data minus
 the model image) shows how well a Gaussian describes each source.
-Here we include only the converged fits (status 0 and 7):
+Here we make the model and residual images of the converged fits:
 
 .. doctest-skip::
 
-    >>> good = np.isin(adaptive_cat.adaptive_status, (0, 7))
-    >>> fit_cat = adaptive_cat.select_labels(adaptive_cat.labels[good])
     >>> model_image = fit_cat.make_adaptive_model_image()
     >>> residual = data - model_image
 
@@ -1074,7 +1089,7 @@ Here we include only the converged fits (status 0 and 7):
     from astropy.visualization import simple_norm
     from photutils.background import Background2D, MedianBackground
     from photutils.datasets import make_100gaussians_image
-    from photutils.segmentation import (SourceCatalog, detect_sources,
+    from photutils.segmentation import (SourceCatalog, SourceFinder,
                                         make_2dgaussian_kernel)
 
     data = make_100gaussians_image()
@@ -1085,16 +1100,17 @@ Here we include only the converged fits (status 0 and 7):
     threshold = 1.5 * bkg.background_rms
     kernel = make_2dgaussian_kernel(3.0, size=5)
     convolved_data = convolve(data, kernel)
-    segment_map = detect_sources(convolved_data, threshold, n_pixels=10)
+    finder = SourceFinder(n_pixels=10)
+    segment_map = finder(convolved_data, threshold)
     adaptive_cat = SourceCatalog(data, segment_map,
                                  convolved_data=convolved_data)
-
     good = np.isin(adaptive_cat.adaptive_status, (0, 7))
     fit_cat = adaptive_cat.select_labels(adaptive_cat.labels[good])
+    norm = simple_norm(data, 'sqrt', percent=99.5)
+
     model_image = fit_cat.make_adaptive_model_image()
     residual = data - model_image
 
-    norm = simple_norm(data, 'sqrt', percent=99.5)
     fig, axes = plt.subplots(nrows=3, figsize=(8, 14))
     for ax, image, title in zip(axes, (data, model_image, residual),
                                 ('Data', 'Adaptive moments model',
