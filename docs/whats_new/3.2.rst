@@ -322,7 +322,8 @@ as input to moment-based PSF corrections. The new properties are
 `~photutils.segmentation.SourceCatalog.sigma_adaptive`,
 `~photutils.segmentation.SourceCatalog.e1_adaptive`,
 `~photutils.segmentation.SourceCatalog.e2_adaptive`,
-`~photutils.segmentation.SourceCatalog.flux_adaptive`, and others,
+`~photutils.segmentation.SourceCatalog.flux_adaptive`,
+`~photutils.segmentation.SourceCatalog.flux_adaptive_err`, and others,
 along with an `~photutils.segmentation.SourceCatalog.adaptive_status`
 code that reports sources that could not be fit. For a
 `~photutils.segmentation.SourceCatalog` ``cat``::
@@ -332,9 +333,9 @@ code that reports sources that could not be fit. For a
     >>> print(cat.adaptive_status[:3])
 
 When a ``detection_catalog`` is input, the fit is made on the
-detection image and ``flux_adaptive`` is measured on the input data.
-The ellipses of the fitted Gaussians can be made as elliptical
-apertures with
+detection image, and ``flux_adaptive`` and ``flux_adaptive_err`` are
+measured on the input data and its ``error`` array. The ellipses of
+the fitted Gaussians can be made as elliptical apertures with
 `~photutils.segmentation.SourceCatalog.make_adaptive_apertures` and
 plotted with
 `~photutils.segmentation.SourceCatalog.plot_adaptive_apertures`.
