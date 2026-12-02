@@ -865,6 +865,102 @@ properties (and Kron apertures) from ``det_cat`` while measuring
 photometry on ``data``.
 
 
+.. _photutils-segmentation-adaptive-moments:
+
+Adaptive Moments
+^^^^^^^^^^^^^^^^
+
+The adaptive moments of a source are the centroid, size, and shape of
+the elliptical Gaussian weight that best matches the source. They
+are measured by iteration with the method of Bernstein & Jarvis
+(2002) and Hirata & Seljak (2003), which is the method used by
+GalSim's ``FindAdaptiveMom``. At each step, the pixel values
+are weighted by the current elliptical Gaussian, and the weighted
+centroid and second moments define the next Gaussian. The iteration
+stops when the Gaussian no longer changes.
+
+The adaptive properties have the suffix ``_adaptive``. They are
+`~photutils.segmentation.SourceCatalog.centroid_adaptive`,
+`~photutils.segmentation.SourceCatalog.x_centroid_adaptive`,
+`~photutils.segmentation.SourceCatalog.y_centroid_adaptive`,
+`~photutils.segmentation.SourceCatalog.cutout_centroid_adaptive`,
+`~photutils.segmentation.SourceCatalog.covariance_adaptive`,
+`~photutils.segmentation.SourceCatalog.sigma_adaptive`,
+`~photutils.segmentation.SourceCatalog.semimajor_axis_adaptive`,
+`~photutils.segmentation.SourceCatalog.semiminor_axis_adaptive`,
+`~photutils.segmentation.SourceCatalog.orientation_adaptive`,
+`~photutils.segmentation.SourceCatalog.e1_adaptive`,
+`~photutils.segmentation.SourceCatalog.e2_adaptive`,
+`~photutils.segmentation.SourceCatalog.flux_adaptive`,
+`~photutils.segmentation.SourceCatalog.rho4_adaptive`, and
+`~photutils.segmentation.SourceCatalog.adaptive_status`. The size
+`~photutils.segmentation.SourceCatalog.sigma_adaptive` is the fourth
+root of the determinant of the covariance matrix. The distortion
+components
+`~photutils.segmentation.SourceCatalog.e1_adaptive` and
+`~photutils.segmentation.SourceCatalog.e2_adaptive` are defined as
+``(Mxx - Myy) / (Mxx + Myy)`` and ``2 Mxy / (Mxx + Myy)``, which are
+GalSim's ``observed_e1`` and ``observed_e2``.
+
+These properties differ from the isophotal shape properties, such as
+`~photutils.segmentation.SourceCatalog.covariance` and
+`~photutils.segmentation.SourceCatalog.semimajor_axis`, in several
+ways. The isophotal moments are measured with a flat weight inside
+the segment, so they depend on the detection threshold, and they
+underestimate the size of a source whose wings are truncated by the
+segment edge. The adaptive moments do not depend on the segment edge
+because the weight falls off smoothly. They are also measured on the
+unconvolved ``data``, so the detection kernel is not blended into the
+shape. The weight is matched to the shape of each source, which gives
+less biased and less noisy sizes and shapes. Use the adaptive moments
+when you need a shape measurement that is stable against the detection
+settings, for example as input to moment-based PSF corrections for weak
+lensing. Use the isophotal properties when you need SExtractor-like
+shapes of the detected segments. For a non-Gaussian source, the
+adaptive size is a matched-filter size and not the second moment of all
+the light.
+
+The ``data`` must be background subtracted. If ``local_bkg_width`` is
+greater than zero, the local background of each source is subtracted
+from every pixel value that is used. Pixels in the ``mask`` do not
+contribute, and neighboring sources are handled with the
+``aperture_mask_method`` keyword. The fit starts at the isophotal
+centroid with a circular weight set by the isophotal axes. Sources that
+cannot be fit are reported in
+`~photutils.segmentation.SourceCatalog.adaptive_status` and have NaN
+adaptive properties. They do not fall back to the isophotal
+values. A status of 0 means the fit converged. The other codes mean
+that the fit did not converge (1), was skipped because the starting
+centroid was not finite (2), had no usable pixels (3), had moments that
+were not positive definite (4), moved the centroid too far (5), or grew
+a second moment too large (6). The status is not part of the ``flags``.
+
+The adaptive properties are not default table columns. Here we measure
+the first three sources of the example above::
+
+    >>> import numpy as np
+    >>> cat3 = cat[:3]
+    >>> print(np.round(cat3.sigma_adaptive.value, 2))
+    [1.93 2.51 2.75]
+    >>> print(np.round(cat3.e1_adaptive, 2))
+    [ 0.75  0.53 -0.04]
+    >>> print(np.round(cat3.e2_adaptive, 2))
+    [ 0.24  0.49 -0.82]
+    >>> print(cat3.adaptive_status)
+    [0 0 0]
+
+The `~photutils.segmentation.SourceCatalog.flux_adaptive` property
+is the flux of the best-fit Gaussian, ``2 * sum(W * I)``. It is a
+forced measurement, like the Kron flux. It is always summed over the
+``data`` of the catalog, using the fitted centroid and covariance. When
+a ``detection_catalog`` is input, all of the other adaptive properties
+are the fit to the detection image, and
+`~photutils.segmentation.SourceCatalog.flux_adaptive` measures the flux
+in the input ``data`` with the detection catalog's weight, which
+gives a consistent flux across bands. In this case, the local
+background of the input catalog is subtracted from its flux.
+
+
 Quality Flags
 -------------
 

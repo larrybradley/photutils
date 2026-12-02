@@ -308,6 +308,34 @@ surface brightness of each source is::
     >>> surface_brightness = cat.segment_flux / cat.segment_flux_area
 
 
+Adaptive Moments in SourceCatalog
+=================================
+
+`~photutils.segmentation.SourceCatalog` can now measure the adaptive
+moments of each source, using the same method as GalSim's
+``FindAdaptiveMom``. These are the centroid, size, and shape of the
+elliptical Gaussian weight that best matches the source. Unlike the
+isophotal shape properties, they do not depend on the segment edge
+and they are measured on the unconvolved data. They are suitable
+as input to moment-based PSF corrections. The new properties are
+`~photutils.segmentation.SourceCatalog.centroid_adaptive`,
+`~photutils.segmentation.SourceCatalog.sigma_adaptive`,
+`~photutils.segmentation.SourceCatalog.e1_adaptive`,
+`~photutils.segmentation.SourceCatalog.e2_adaptive`,
+`~photutils.segmentation.SourceCatalog.flux_adaptive`, and others,
+along with an `~photutils.segmentation.SourceCatalog.adaptive_status`
+code that reports sources that could not be fit. For a
+`~photutils.segmentation.SourceCatalog` ``cat``::
+
+    >>> print(cat.sigma_adaptive[:3])
+    >>> print(cat.e1_adaptive[:3], cat.e2_adaptive[:3])
+    >>> print(cat.adaptive_status[:3])
+
+When a ``detection_catalog`` is input, the fit is made on the
+detection image and ``flux_adaptive`` is measured on the input data.
+See :ref:`photutils-segmentation-adaptive-moments` for more details.
+
+
 Dependency Version Updates
 ==========================
 

@@ -129,6 +129,19 @@ New Features
     ``area``, which is the area in the ``detection_catalog`` when one
     is input. [#2591]
 
+  - Added adaptive moments to ``SourceCatalog``, following the
+    method of Bernstein & Jarvis (2002) and GalSim's
+    ``FindAdaptiveMom``. The new properties are ``centroid_adaptive``,
+    ``x_centroid_adaptive``, ``y_centroid_adaptive``,
+    ``cutout_centroid_adaptive``, ``covariance_adaptive``,
+    ``sigma_adaptive``, ``semimajor_axis_adaptive``,
+    ``semiminor_axis_adaptive``, ``orientation_adaptive``,
+    ``e1_adaptive``, ``e2_adaptive``, ``flux_adaptive``,
+    ``rho4_adaptive``, and ``adaptive_status``. The moments are
+    measured on the unconvolved data with an elliptical Gaussian
+    weight, and ``flux_adaptive`` is a forced flux that uses the
+    fit of the ``detection_catalog`` when one is input. [#2588]
+
 Bug Fixes
 ^^^^^^^^^
 
