@@ -36,20 +36,12 @@ from photutils.aperture._batch_results import BatchApertureSums
 from photutils.aperture._common import batch_image_dtype
 from photutils.aperture._segmentation import (SEG_METHOD_CODES,
                                               batch_segmentation_image)
-from photutils.segmentation._batch_catalog import (batch_adaptive_flux,
-                                                   batch_adaptive_moments,
-                                                   batch_central_moments,
-                                                   batch_centroid_win,
-                                                   batch_flux_radius_prepare,
-                                                   batch_flux_radius_solve,
-                                                   batch_kron_radius,
-                                                   batch_local_background,
-                                                   batch_minmax_index,
-                                                   batch_moment_err,
-                                                   batch_perimeter,
-                                                   batch_quad_boxes,
-                                                   batch_raw_moments,
-                                                   batch_segment_gather)
+from photutils.segmentation._batch_catalog import (
+    batch_adaptive_flux, batch_adaptive_masked_fraction,
+    batch_adaptive_moments, batch_central_moments, batch_centroid_win,
+    batch_flux_radius_prepare, batch_flux_radius_solve, batch_kron_radius,
+    batch_local_background, batch_minmax_index, batch_moment_err,
+    batch_perimeter, batch_quad_boxes, batch_raw_moments, batch_segment_gather)
 from photutils.segmentation._batch_results import BatchFluxRadiusArgs
 from photutils.segmentation.core import SegmentationImage
 from photutils.segmentation.flags import (SEGMENTATION_FLAGS,
@@ -3313,8 +3305,9 @@ class SourceCatalog:
         pixels do not contribute. The adaptive moments of sources near
         the image edge or near masked pixels are therefore biased. A
         converged fit whose weight window extends past the image edge
-        has an `adaptive_status` of 7. A fit affected by masked pixels
-        is not flagged.
+        has an `adaptive_status` of 7. The `masked_fraction_adaptive`
+        property gives the fraction of the pixels within the 3-sigma
+        ellipse that do not contribute to the fit.
         """
         return self._covariance_adaptive * u.pix**2
 
@@ -3451,6 +3444,55 @@ class SourceCatalog:
         if self._data_unit is not None:
             flux <<= self._data_unit
         return flux
+
+    @cached_property
+    @use_detcat
+    def masked_fraction_adaptive(self):
+        """
+        The fraction of the pixels within the 3-sigma ellipse of the
+        adaptive moments Gaussian that do not contribute to the fit.
+
+        The 3-sigma ellipse holds the pixel centers with ``rho**2 <=
+        9``, where ``rho**2 = (x - mu)^T M^-1 (x - mu)`` for the
+        `centroid_adaptive` ``mu`` and the `covariance_adaptive` ``M``.
+        The pixels that do not contribute are those that lie outside
+        the image, are masked by the input ``mask``, have nonfinite
+        data values, or belong to neighboring sources and are excluded
+        by the ``aperture_mask_method``. With ``'correct'``, a neighbor
+        pixel replaced by its mirrored value contributes. A nonzero
+        value means the fit may be biased (see `covariance_adaptive`).
+
+        The fraction is NaN where the fit failed (see
+        `adaptive_status`). If a ``detection_catalog`` was input, the
+        fraction is that of the detection catalog.
+        """
+        fit = self._adaptive_moments_results
+        arrays = self._get_batch_arrays()
+        return self._threaded_batch(
+            batch_adaptive_masked_fraction,
+            {'labels': self._batch_labels(),
+             'xcen': np.ascontiguousarray(fit[:, 0]),
+             'ycen': np.ascontiguousarray(fit[:, 1]),
+             'mxx': np.ascontiguousarray(fit[:, 2]),
+             'myy': np.ascontiguousarray(fit[:, 3]),
+             'mxy': np.ascontiguousarray(fit[:, 4])},
+            data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
+            seg_method=SEG_METHOD_CODES[self.aperture_mask_method])
+
+    @cached_property
+    @use_detcat
+    def n_iter_adaptive(self):
+        """
+        The number of iterations of the adaptive moments fit as an
+        integer array.
+
+        A fit that did not converge (`adaptive_status` of 1) has 400
+        iterations. A failed fit has the number of iterations completed
+        before it failed, and a skipped fit (`adaptive_status` of 2)
+        has 0. See `covariance_adaptive` for details about the
+        algorithm.
+        """
+        return self._adaptive_moments_results[:, 7].astype(int)
 
     def _make_adaptive_apertures(self, scale):
         """

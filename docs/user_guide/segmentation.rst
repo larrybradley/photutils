@@ -894,8 +894,10 @@ The adaptive properties have the suffix ``_adaptive``. They are
 `~photutils.segmentation.SourceCatalog.e1_adaptive`,
 `~photutils.segmentation.SourceCatalog.e2_adaptive`,
 `~photutils.segmentation.SourceCatalog.flux_adaptive`,
-`~photutils.segmentation.SourceCatalog.rho4_adaptive`, and
-`~photutils.segmentation.SourceCatalog.adaptive_status`. The size
+`~photutils.segmentation.SourceCatalog.rho4_adaptive`,
+`~photutils.segmentation.SourceCatalog.adaptive_status`,
+`~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`, and
+`~photutils.segmentation.SourceCatalog.n_iter_adaptive`. The size
 `~photutils.segmentation.SourceCatalog.sigma_adaptive` is the fourth
 root of the determinant of the covariance matrix. The distortion
 components
@@ -954,8 +956,12 @@ not contribute. The adaptive moments of sources near the image edge or
 near masked pixels are therefore biased. For example, the center of
 such a source is pulled inward and its size is underestimated. A
 converged fit whose weight window extends past the image edge has a
-status of 7. Exclude those sources when you need unbiased shapes. A
-fit affected by masked pixels is not flagged.
+status of 7. Exclude those sources when you need unbiased shapes. The
+`~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`
+property gives the fraction of the pixels within the 3-sigma ellipse
+of the fitted Gaussian that do not contribute to the fit because they
+lie outside the image, are masked, or belong to excluded neighbors.
+Use it to find fits that may be biased by masked pixels.
 
 The adaptive properties are not default table columns. Here we use
 the deblended segmentation image (``segment_map``) made with

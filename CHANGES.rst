@@ -137,10 +137,11 @@ New Features
     ``sigma_adaptive``, ``semimajor_axis_adaptive``,
     ``semiminor_axis_adaptive``, ``orientation_adaptive``,
     ``e1_adaptive``, ``e2_adaptive``, ``flux_adaptive``,
-    ``rho4_adaptive``, and ``adaptive_status``. The moments are
-    measured on the unconvolved data with an elliptical Gaussian
-    weight, and ``flux_adaptive`` is a forced flux that uses the
-    fit of the ``detection_catalog`` when one is input. The new
+    ``rho4_adaptive``, ``adaptive_status``,
+    ``masked_fraction_adaptive``, and ``n_iter_adaptive``. The
+    moments are measured on the unconvolved data with an elliptical
+    Gaussian weight, and ``flux_adaptive`` is a forced flux that uses
+    the fit of the ``detection_catalog`` when one is input. The new
     ``make_adaptive_apertures`` and ``plot_adaptive_apertures``
     methods make and plot the elliptical apertures of the fitted
     Gaussians, and the new ``make_adaptive_models`` and

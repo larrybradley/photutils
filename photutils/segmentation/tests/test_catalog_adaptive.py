@@ -17,8 +17,9 @@ from photutils.datasets import make_100gaussians_image
 from photutils.datasets.examples import _DATASETS_DATA_DIR
 from photutils.psf import GaussianPSF
 from photutils.segmentation import SourceCatalog, detect_sources
-from photutils.segmentation._batch_catalog import (batch_adaptive_flux,
-                                                   batch_adaptive_moments)
+from photutils.segmentation._batch_catalog import (
+    batch_adaptive_flux, batch_adaptive_masked_fraction,
+    batch_adaptive_moments)
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
 from photutils.segmentation.utils import make_2dgaussian_kernel
@@ -29,7 +30,8 @@ PROPERTY_NAMES = (
     'cutout_centroid_adaptive', 'covariance_adaptive', 'sigma_adaptive',
     'semimajor_axis_adaptive', 'semiminor_axis_adaptive',
     'orientation_adaptive', 'e1_adaptive', 'e2_adaptive', 'flux_adaptive',
-    'rho4_adaptive', 'adaptive_status')
+    'rho4_adaptive', 'adaptive_status', 'masked_fraction_adaptive',
+    'n_iter_adaptive')
 
 
 def _value(array):
@@ -84,6 +86,13 @@ def _driver_values(cat):
         myy=np.ascontiguousarray(fit[:, 3]),
         mxy=np.ascontiguousarray(fit[:, 4]), local_bkg=local_bkg,
         seg_method=seg_method)
+    masked_fraction = batch_adaptive_masked_fraction(
+        arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
+        labels=labels, xcen=np.ascontiguousarray(fit[:, 0]),
+        ycen=np.ascontiguousarray(fit[:, 1]),
+        mxx=np.ascontiguousarray(fit[:, 2]),
+        myy=np.ascontiguousarray(fit[:, 3]),
+        mxy=np.ascontiguousarray(fit[:, 4]), seg_method=seg_method)
     mxx, myy, mxy = fit[:, 2], fit[:, 3], fit[:, 4]
     cov = np.empty((len(fit), 2, 2))
     cov[:, 0, 0] = mxx
@@ -108,6 +117,8 @@ def _driver_values(cat):
         'flux_adaptive': flux,
         'rho4_adaptive': fit[:, 5],
         'adaptive_status': fit[:, 6].astype(int),
+        'masked_fraction_adaptive': masked_fraction,
+        'n_iter_adaptive': fit[:, 7].astype(int),
     }
 
 
@@ -507,3 +518,43 @@ def test_adaptive_models_units_detcat(scene):
     assert image.unit == u.Jy
     assert_allclose(image.value, 2 * cat_det.make_adaptive_model_image(),
                     rtol=1e-12, atol=1e-12)
+
+
+def test_masked_fraction_adaptive():
+    cov = np.eye(2) * 4.0
+    interior = _single_source_catalog(_gaussian_image(cov))
+    assert_array_equal(interior.masked_fraction_adaptive, 0.0)
+
+    # A source whose 3-sigma ellipse extends past the image edge
+    edge = _single_source_catalog(_gaussian_image(cov, center=(3.0, 30.0)))
+    assert edge.adaptive_status == 7
+    assert 0.0 < edge.masked_fraction_adaptive[0] < 1.0
+
+    # Masked pixels inside the 3-sigma ellipse
+    data = _gaussian_image(cov)
+    mask = np.zeros(data.shape, dtype=bool)
+    mask[:, 26:29] = True
+    masked = _single_source_catalog(data, mask=mask)
+    assert masked.adaptive_status == 0
+    assert 0.0 < masked.masked_fraction_adaptive[0] < 1.0
+
+    # A failed fit
+    segm = detect_sources(data, 0.3, n_pixels=10)
+    failed = SourceCatalog(data, segm, mask=segm.data != 0)
+    assert np.all(np.isnan(failed.masked_fraction_adaptive))
+
+
+def test_n_iter_adaptive(scene):
+    cat = make_catalog(scene)
+    n_iter = cat.n_iter_adaptive
+    assert n_iter.dtype.kind == 'i'
+    converged = np.isin(cat.adaptive_status, (0, 7))
+    assert np.all(n_iter[converged] > 0)
+    assert np.all(n_iter <= 400)
+
+    cov = np.eye(2) * 4.0
+    data = _gaussian_image(cov)
+    segm = detect_sources(data, 0.3, n_pixels=10)
+    skipped = SourceCatalog(data, segm, mask=segm.data != 0)
+    assert_array_equal(skipped.adaptive_status, 2)
+    assert_array_equal(skipped.n_iter_adaptive, 0)

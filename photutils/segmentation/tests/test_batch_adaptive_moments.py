@@ -10,8 +10,9 @@ import pytest
 from numpy.testing import assert_allclose
 
 from photutils.aperture._segmentation import SEG_METHOD_CODES
-from photutils.segmentation._batch_catalog import (batch_adaptive_flux,
-                                                   batch_adaptive_moments)
+from photutils.segmentation._batch_catalog import (
+    batch_adaptive_flux, batch_adaptive_masked_fraction,
+    batch_adaptive_moments)
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
 
@@ -542,3 +543,131 @@ def test_batch_scene(scene, method):
     assert np.all(np.isfinite(flux[good]))
     assert np.all(np.isnan(fit[~good, :6]))
     assert np.all(np.isnan(flux[~good]))
+
+
+def _masked_fraction(data, row, *, mask=None, segm=None, labels=(1,),
+                     seg_method=0):
+    """
+    Run batch_adaptive_masked_fraction for one source with the (x, y,
+    mxx, myy, mxy) of a fit row and return the scalar fraction.
+    """
+    data = np.ascontiguousarray(data)
+    if segm is None:
+        segm = np.ones(data.shape, dtype=np.intp)
+    if mask is None:
+        mask = np.zeros(data.shape, dtype=np.uint8)
+
+    def one(value):
+        return np.array([value], dtype=float)
+
+    return batch_adaptive_masked_fraction(
+        data, mask=np.ascontiguousarray(mask, dtype=np.uint8),
+        segm=np.ascontiguousarray(segm, dtype=np.intp),
+        labels=np.array(labels, dtype=np.intp), xcen=one(row[0]),
+        ycen=one(row[1]), mxx=one(row[2]), myy=one(row[3]),
+        mxy=one(row[4]), seg_method=seg_method)[0]
+
+
+def _reference_masked_fraction(shape, row, bad):
+    """
+    Count the pixel centers inside the 3-sigma ellipse of a fit row
+    by brute force and return the fraction that are off the image or
+    flagged in ``bad``.
+    """
+    x, y, mxx, myy, mxy = row[:5]
+    det = mxx * myy - mxy**2
+    hx = 3.0 * np.sqrt(mxx)
+    hy = 3.0 * np.sqrt(myy)
+    xs = np.arange(int(np.floor(x - hx)) - 1, int(np.ceil(x + hx)) + 2)
+    ys = np.arange(int(np.floor(y - hy)) - 1, int(np.ceil(y + hy)) + 2)
+    xx, yy = np.meshgrid(xs, ys)
+    dx = xx - x
+    dy = yy - y
+    rho2 = (myy * dx * dx - 2.0 * mxy * dx * dy + mxx * dy * dy) / det
+    inside = rho2 <= 9.0
+    on_image = ((xx >= 0) & (xx < shape[1]) & (yy >= 0)
+                & (yy < shape[0]))
+    good = np.zeros(inside.shape, dtype=bool)
+    good[on_image] = ~bad[yy[on_image], xx[on_image]]
+    return 1.0 - (inside & good).sum() / inside.sum()
+
+
+def test_masked_fraction_unmasked():
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
+    assert _masked_fraction(data, row) == 0.0
+
+
+@pytest.mark.parametrize('case', ['mask', 'edge', 'neighbor_mask',
+                                  'neighbor_none'])
+def test_masked_fraction_matches_reference(case):
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0].copy()
+    mask = np.zeros(data.shape, dtype=bool)
+    segm = np.ones(data.shape, dtype=np.intp)
+    seg_method = 0
+    bad = np.zeros(data.shape, dtype=bool)
+    if case == 'mask':
+        mask[:, 25:30] = True
+        bad = mask
+    elif case == 'edge':
+        row[0] = 3.3
+    elif case in ('neighbor_mask', 'neighbor_none'):
+        segm[36:, :] = 2
+        if case == 'neighbor_mask':
+            seg_method = SEG_METHOD_CODES['mask']
+            bad = segm == 2
+
+    fraction = _masked_fraction(data, row, mask=mask, segm=segm,
+                                seg_method=seg_method)
+    expected = _reference_masked_fraction(data.shape, row, bad)
+    assert_allclose(fraction, expected, rtol=0, atol=1e-12)
+    if case == 'neighbor_none':
+        assert fraction == 0.0
+    else:
+        assert fraction > 0.0
+
+
+def test_masked_fraction_correct_method():
+    """
+    Test that neighbor pixels replaced by their mirrored values count as
+    usable with the ``'correct'`` method.
+
+    The neighbor rows lie on one side of the center. Most neighbor
+    pixels inside the ellipse are replaced by their mirrored values. A
+    few on the rim of the ellipse are not, because the mirror center is
+    the rounded fit center, so their mirror pixels fall just outside
+    the window bounding box and they are excluded.
+    """
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
+    segm = np.ones(data.shape, dtype=np.intp)
+    segm[38:, :] = 2
+    masked = _masked_fraction(data, row, segm=segm,
+                              seg_method=SEG_METHOD_CODES['mask'])
+    corrected = _masked_fraction(data, row, segm=segm,
+                                 seg_method=SEG_METHOD_CODES['correct'])
+    assert masked > 0.0
+    assert 0.0 <= corrected < masked
+
+
+def test_masked_fraction_nonfinite():
+    data = _make_reference_image('gauss')
+    row = [31.7, 32.4, np.nan, 5.0, 0.0]
+    assert np.isnan(_masked_fraction(data, row))
+    row = [31.7, 32.4, 1.0, 1.0, 2.0]  # not positive definite
+    assert np.isnan(_masked_fraction(data, row))
+
+
+@pytest.mark.parametrize('name', ['xcen', 'ycen', 'mxx', 'myy', 'mxy'])
+def test_masked_fraction_length_guard(name):
+    data = _make_reference_image('gauss')
+    kwargs = {key: np.array([1.0]) for key in ('xcen', 'ycen', 'mxx',
+                                               'myy', 'mxy')}
+    kwargs[name] = np.array([1.0, 2.0])
+    match = f'{name} must have the same length as labels'
+    with pytest.raises(ValueError, match=match):
+        batch_adaptive_masked_fraction(
+            data, mask=np.zeros(data.shape, dtype=np.uint8),
+            segm=np.ones(data.shape, dtype=np.intp),
+            labels=np.array([1], dtype=np.intp), seg_method=0, **kwargs)
