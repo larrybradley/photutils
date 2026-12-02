@@ -547,7 +547,8 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     cdef double fx1 = fmin(<double>nx_data, floor(x0 + hx) + 1.0)
     cdef double fy0 = fmax(0.0, ceil(y0 - hy))
     cdef double fy1 = fmin(<double>ny_data, floor(y0 + hy) + 1.0)
-    # The negated test is also true for a NaN center
+    # Callers must pass a finite center, which both drivers guarantee.
+    # The negated test also rejects an empty window.
     if not (fx0 < fx1 and fy0 < fy1):
         return 0
     cdef Py_ssize_t ix0 = <Py_ssize_t>fx0
@@ -702,8 +703,9 @@ cdef void _adaptive_moments_source(const real_t *data,
         dyy = _clip_adaptive_step(
             4.0 * (sums[5] / amp - 0.5 * myy) / semi_b2)
 
-        # Step 6. The comparisons are ordered as in GalSim's std::max
-        # calls, so that NaN propagates the same way.
+        # Step 6. A NaN step makes the updated parameters NaN, which
+        # the step 8 check reports as status 4. The NaN handling of
+        # maximum therefore does not affect the result.
         conv = fabs(dx) if not fabs(dx) < fabs(dy) else fabs(dy)
         conv = conv if not conv < fabs(dxx) else fabs(dxx)
         conv = conv if not conv < fabs(dxy) else fabs(dxy)

@@ -70,9 +70,11 @@ def _make_reference_image(name):
     """
     Make the GalSim reference images.
 
-    These must match the images made by the
-    ``dev/adaptive_moments/make_galsim_reference.py`` script that
-    produced ``GALSIM_REFERENCE``.
+    ``GALSIM_REFERENCE`` was made by running GalSim 2.8.5
+    ``galsim.hsm.FindAdaptiveMom`` on these images, wrapped as
+    ``galsim.Image(array, xmin=0, ymin=0)``, with ``guess_sig=3.0``,
+    ``guess_centroid=galsim.PositionD(31.7, 32.4)``, and the default
+    ``HSMParams``.
     """
     xcen, ycen = 31.7, 32.4
     if name == 'exponential':
@@ -314,12 +316,46 @@ def test_neighbor_methods():
 
 @pytest.mark.parametrize('seg_method', [0, 1, 4])
 def test_edge_sources(seg_method):
+    """
+    Test that the weight window is clipped at the image edge.
+
+    A source at x=1 with sigma=2 still reports status 0, but the clipped
+    window biases the center inward and the second moment low. The
+    neighbor label boundary at x=20 lies outside the window, so all
+    seg_methods give the same row.
+    """
     data = _gaussian_image((64, 64), 1.0, 30.0, np.eye(2) * 4.0, 100.0)
     segm = np.ones(data.shape, dtype=np.intp)
     segm[:, 20:] = 2
     row = _fit(data, segm=segm, xcen0=1.0, ycen0=30.0, sigma0=2.0,
                seg_method=seg_method)[0]
-    assert row[6] in {0, 1, 3, 4, 5}
+    assert row[6] == 0
+    assert row[0] > 1.0
+    assert row[2] < 4.0
+
+
+def test_edge_source_neighbor_boundary():
+    """
+    Test a neighbor label boundary inside the window of an edge source.
+
+    The label boundary at x=4 lies inside the weight window, so the
+    ``'none'`` and ``'correct'`` methods differ.
+    """
+    data = _gaussian_image((64, 64), 1.0, 30.0, np.eye(2) * 4.0, 100.0)
+    segm = np.ones(data.shape, dtype=np.intp)
+    segm[:, 4:] = 2
+    kwargs = {'segm': segm, 'xcen0': 1.0, 'ycen0': 30.0, 'sigma0': 2.0}
+    row0 = _fit(data, seg_method=0, **kwargs)[0]
+    row4 = _fit(data, seg_method=4, **kwargs)[0]
+    assert not np.allclose(row0[:6], row4[:6], rtol=1e-6, equal_nan=True)
+
+
+def test_local_bkg_nan():
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0,
+               local_bkg=np.nan)[0]
+    assert row[6] == 3
+    assert np.all(np.isnan(row[:6]))
 
 
 def test_local_bkg():
@@ -459,6 +495,26 @@ def test_forced_flux_nan():
     row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0].copy()
     row[2] = np.nan
     assert np.isnan(_flux(data, row))
+
+
+def test_forced_flux_not_positive_definite():
+    data = _make_reference_image('gauss')
+    row = np.array([31.7, 32.4, 1.0, 1.0, 2.0])
+    assert np.isnan(_flux(data, row))
+
+
+def test_forced_flux_no_pixels():
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
+    flux = batch_adaptive_flux(
+        data, mask=np.ones(data.shape, dtype=np.uint8),
+        segm=np.ones(data.shape, dtype=np.intp),
+        labels=np.array([1], dtype=np.intp),
+        xcen=np.array([row[0]]), ycen=np.array([row[1]]),
+        mxx=np.array([row[2]]), myy=np.array([row[3]]),
+        mxy=np.array([row[4]]), local_bkg=np.array([0.0]),
+        seg_method=0)[0]
+    assert flux == 0.0
 
 
 @pytest.mark.parametrize('method', ['none', 'mask', 'correct'])
