@@ -277,6 +277,10 @@ def test_catalog_units_detcat_local_bkg(scene):
     assert cat.covariance_adaptive.unit == u.pix**2
     assert cat.semimajor_axis_adaptive.unit == u.pix
     assert np.any(np.isfinite(cat.flux_adaptive.value))
+    scalar = cat[3]
+    assert scalar.isscalar
+    assert scalar.flux_adaptive.unit == u.Jy
+    assert_allclose(scalar.flux_adaptive.value, cat.flux_adaptive[3].value)
 
 
 def test_adaptive_not_triggered_by_defaults(scene):

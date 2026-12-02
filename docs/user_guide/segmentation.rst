@@ -873,8 +873,8 @@ Adaptive Moments
 The adaptive moments of a source are the centroid, size, and shape of
 the elliptical Gaussian weight that best matches the source. They
 are measured by iteration with the method of Bernstein & Jarvis
-(2002) and Hirata & Seljak (2003), which is the method used by
-GalSim's ``FindAdaptiveMom``. At each step, the pixel values
+(2002, AJ, 123, 583) and Hirata & Seljak (2003, MNRAS, 343, 459), which
+is the method used by GalSim's ``FindAdaptiveMom``. At each step, the pixel values
 are weighted by the current elliptical Gaussian, and the weighted
 centroid and second moments define the next Gaussian. The iteration
 stops when the Gaussian no longer changes.
@@ -930,23 +930,45 @@ cannot be fit are reported in
 `~photutils.segmentation.SourceCatalog.adaptive_status` and have NaN
 adaptive properties. They do not fall back to the isophotal
 values. A status of 0 means the fit converged. The other codes mean
-that the fit did not converge (1), was skipped because the starting
-centroid was not finite (2), had no usable pixels (3), had moments that
-were not positive definite (4), moved the centroid too far (5), or grew
-a second moment too large (6). The status is not part of the ``flags``.
+that the fit did not converge within 400 iterations (1), was skipped
+because the starting centroid was not finite (2), had no usable pixels
+or a nonpositive or nonfinite weighted flux (3, the common case for
+faint sources), had moments that were not positive definite, were
+singular (the source is too small), or were NaN (4), moved the centroid
+more than 15 pixels (5), or grew a second moment above 8000 pixels
+squared (6). See `~photutils.segmentation.SourceCatalog.adaptive_status`
+for details. For status 1, the properties hold the last iterate, which
+can be unreliable, so exclude those sources along with the failures.
+The status is not part of the ``flags``.
+
+The weight window is clipped at the image edge, and masked pixels do
+not contribute. The adaptive moments of sources near the image edge or
+near masked pixels are therefore biased, even when the status is 0. For
+example, the center of such a source is pulled inward and its size is
+underestimated. Check the ``edge_touch`` flag of
+`~photutils.segmentation.SourceCatalog.flags` and exclude those sources
+when you need unbiased shapes.
 
 The adaptive properties are not default table columns. Here we measure
-the first three sources of the example above::
+the first three sources of the ``adaptive_cat`` catalog that do not
+touch the image edge::
 
     >>> import numpy as np
-    >>> cat3 = cat[:3]
-    >>> print(np.round(cat3.sigma_adaptive.value, 2))
-    [1.93 2.51 2.75]
-    >>> print(np.round(cat3.e1_adaptive, 2))
-    [ 0.75  0.53 -0.04]
-    >>> print(np.round(cat3.e2_adaptive, 2))
-    [ 0.24  0.49 -0.82]
-    >>> print(cat3.adaptive_status)
+    >>> adaptive_cat = SourceCatalog(data, segment_map,
+    ...                              convolved_data=convolved_data)
+    >>> interior = [label for label, names
+    ...             in adaptive_cat.decode_flags().items()
+    ...             if 'edge_touch' not in names]
+    >>> interior_cat = adaptive_cat.select_labels(interior[:3])
+    >>> print(interior_cat.labels)
+    [3 4 5]
+    >>> print(np.round(interior_cat.sigma_adaptive.value, 2))
+    [2.75 3.14 3.61]
+    >>> print(np.round(interior_cat.e1_adaptive, 2))
+    [-0.04 -0.28 -0.29]
+    >>> print(np.round(interior_cat.e2_adaptive, 2))
+    [-0.82  0.54 -0.18]
+    >>> print(interior_cat.adaptive_status)
     [0 0 0]
 
 The `~photutils.segmentation.SourceCatalog.flux_adaptive` property

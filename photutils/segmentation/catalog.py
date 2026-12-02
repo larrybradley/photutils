@@ -3178,8 +3178,10 @@ class SourceCatalog:
 
         * 0: The fit converged.
 
-        * 1: The fit did not converge within 400 iterations. The last
-          iterate is reported.
+        * 1: The fit did not converge within 400 iterations. The
+          properties hold the last iterate, which can be unreliable
+          (for example, a collapsed weight). Sources with this status
+          should usually be excluded along with the failures.
 
         * 2: The source was skipped because its starting centroid is
           not finite.
@@ -3286,6 +3288,12 @@ class SourceCatalog:
 
         A failed fit is reported as NaN and is not replaced with the
         isophotal values. See `adaptive_status` for the codes.
+
+        The weight window is clipped at the image edge, and masked
+        pixels do not contribute. The adaptive moments of sources near
+        the image edge or near masked pixels are therefore biased,
+        even when `adaptive_status` is 0. Use the ``edge_touch`` flag
+        of `flags` to identify sources that touch the image edge.
         """
         return self._covariance_adaptive * u.pix**2
 
