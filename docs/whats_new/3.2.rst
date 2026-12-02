@@ -337,7 +337,12 @@ The ellipses of the fitted Gaussians can be made as elliptical
 apertures with
 `~photutils.segmentation.SourceCatalog.make_adaptive_apertures` and
 plotted with
-`~photutils.segmentation.SourceCatalog.plot_adaptive_apertures`. See
+`~photutils.segmentation.SourceCatalog.plot_adaptive_apertures`.
+The fitted Gaussians are also available as
+`~photutils.psf.GaussianPSF` models from
+`~photutils.segmentation.SourceCatalog.make_adaptive_models`, and
+`~photutils.segmentation.SourceCatalog.make_adaptive_model_image`
+makes a model image for checking the residuals. See
 :ref:`photutils-segmentation-adaptive-moments` for more details.
 
 

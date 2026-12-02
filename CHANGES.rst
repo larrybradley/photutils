@@ -143,7 +143,9 @@ New Features
     fit of the ``detection_catalog`` when one is input. The new
     ``make_adaptive_apertures`` and ``plot_adaptive_apertures``
     methods make and plot the elliptical apertures of the fitted
-    Gaussians. [#2588]
+    Gaussians, and the new ``make_adaptive_models`` and
+    ``make_adaptive_model_image`` methods make ``GaussianPSF`` models
+    of them and a model image. [#2588]
 
 Bug Fixes
 ^^^^^^^^^

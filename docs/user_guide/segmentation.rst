@@ -1047,6 +1047,62 @@ extends past the image edge (status 7) in red:
         sub_cat.plot_adaptive_apertures(ax=ax, scale=2.0, color=color)
     fig.tight_layout()
 
+The fitted Gaussian of each source is available as a
+`~photutils.psf.GaussianPSF` model from
+`~photutils.segmentation.SourceCatalog.make_adaptive_models`. Its
+center, axes, and orientation are those of the adaptive moments,
+and its total flux is
+`~photutils.segmentation.SourceCatalog.flux_adaptive`. The model is
+evaluated at the pixel centers, as the adaptive moments are measured.
+`~photutils.segmentation.SourceCatalog.make_adaptive_model_image`
+sums the models into an image, and the residual image (the data minus
+the model image) shows how well a Gaussian describes each source.
+Here we include only the converged fits (status 0 and 7):
+
+.. doctest-skip::
+
+    >>> good = np.isin(adaptive_cat.adaptive_status, (0, 7))
+    >>> fit_cat = adaptive_cat.select_labels(adaptive_cat.labels[good])
+    >>> model_image = fit_cat.make_adaptive_model_image()
+    >>> residual = data - model_image
+
+.. plot::
+
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from astropy.convolution import convolve
+    from astropy.visualization import simple_norm
+    from photutils.background import Background2D, MedianBackground
+    from photutils.datasets import make_100gaussians_image
+    from photutils.segmentation import (SourceCatalog, detect_sources,
+                                        make_2dgaussian_kernel)
+
+    data = make_100gaussians_image()
+    bkg_estimator = MedianBackground()
+    bkg = Background2D(data, (50, 50), filter_size=(3, 3),
+                       bkg_estimator=bkg_estimator)
+    data -= bkg.background  # subtract the background
+    threshold = 1.5 * bkg.background_rms
+    kernel = make_2dgaussian_kernel(3.0, size=5)
+    convolved_data = convolve(data, kernel)
+    segment_map = detect_sources(convolved_data, threshold, n_pixels=10)
+    adaptive_cat = SourceCatalog(data, segment_map,
+                                 convolved_data=convolved_data)
+
+    good = np.isin(adaptive_cat.adaptive_status, (0, 7))
+    fit_cat = adaptive_cat.select_labels(adaptive_cat.labels[good])
+    model_image = fit_cat.make_adaptive_model_image()
+    residual = data - model_image
+
+    norm = simple_norm(data, 'sqrt', percent=99.5)
+    fig, axes = plt.subplots(nrows=3, figsize=(8, 14))
+    for ax, image, title in zip(axes, (data, model_image, residual),
+                                ('Data', 'Adaptive moments model',
+                                 'Residual (data - model)')):
+        ax.imshow(image, norm=norm, origin='lower')
+        ax.set_title(title)
+    fig.tight_layout()
+
 
 Quality Flags
 -------------
