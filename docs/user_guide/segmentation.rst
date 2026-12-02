@@ -1003,10 +1003,14 @@ standard deviation. The default of 1 is the 1-sigma ellipse. No
 aperture is made where the fit failed, but the last iterate of a fit
 that did not converge (status 1) is included, so select the sources
 by their status first. Here we keep the converged fits (status 0 and
-7) and compare their 2-sigma ellipses with the Kron apertures. The Kron
+7) and compare their 3-sigma ellipses with the Kron apertures. The Kron
 aperture is a photometry aperture that is scaled to enclose most of
-the light of the source, while the adaptive ellipse traces the shape of
-the best-fit Gaussian:
+the light of the source, while the adaptive ellipse traces the shape
+of the best-fit Gaussian. For a Gaussian source, the default Kron
+aperture (``kron_params[0] = 2.5``) is about 2.5 * sqrt(pi / 2), or
+3.1, times the Gaussian standard deviation, so the two ellipses have
+nearly the same size, and the comparison shows the differences in
+their shapes and orientations:
 
 .. doctest-skip::
 
@@ -1018,10 +1022,10 @@ the best-fit Gaussian:
     >>> fig, ax = plt.subplots(figsize=(10, 6.5))
     >>> ax.imshow(data, norm=norm, origin='lower')
     >>> kron = fit_cat.plot_kron_apertures(ax=ax, color='white', lw=1.5)
-    >>> adaptive = fit_cat.plot_adaptive_apertures(ax=ax, scale=2.0,
+    >>> adaptive = fit_cat.plot_adaptive_apertures(ax=ax, scale=3.0,
     ...                                            color='C1', lw=1.5)
     >>> ax.legend(handles=[kron[0], adaptive[0]],
-    ...           labels=['Kron aperture', 'Adaptive 2-sigma ellipse'])
+    ...           labels=['Kron aperture', 'Adaptive 3-sigma ellipse'])
 
 .. plot::
 
@@ -1054,10 +1058,10 @@ the best-fit Gaussian:
     for ax in (ax1, ax2):
         ax.imshow(data, norm=norm, origin='lower')
         kron = fit_cat.plot_kron_apertures(ax=ax, color='white', lw=1.5)
-        adaptive = fit_cat.plot_adaptive_apertures(ax=ax, scale=2.0,
+        adaptive = fit_cat.plot_adaptive_apertures(ax=ax, scale=3.0,
                                                    color='C1', lw=1.5)
     ax1.legend(handles=[kron[0], adaptive[0]],
-               labels=['Kron aperture', 'Adaptive 2-sigma ellipse'])
+               labels=['Kron aperture', 'Adaptive 3-sigma ellipse'])
     ax1.set_title('Kron apertures and adaptive moments ellipses')
     ax2.set_xlim(150, 330)
     ax2.set_ylim(80, 200)
