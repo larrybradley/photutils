@@ -982,6 +982,65 @@ in the input ``data`` with the detection catalog's weight, which
 gives a consistent flux across bands. In this case, the local
 background of the input catalog is subtracted from its flux.
 
+The ellipse of the fitted Gaussian of each source is available as an
+`~photutils.aperture.EllipticalAperture` from
+`~photutils.segmentation.SourceCatalog.make_adaptive_apertures`, and
+it can be plotted with
+`~photutils.segmentation.SourceCatalog.plot_adaptive_apertures`. The
+``scale`` keyword sets the size of the ellipse in units of the Gaussian
+standard deviation. The default of 1 is the 1-sigma ellipse. No
+aperture is made where the fit failed, but the last iterate of a fit
+that did not converge (status 1) is included, so select the sources
+by their status before plotting. Here we plot the 2-sigma ellipses of
+the converged sources in white and of the sources whose weight window
+extends past the image edge (status 7) in red:
+
+.. doctest-skip::
+
+    >>> import matplotlib.pyplot as plt
+    >>> from astropy.visualization import simple_norm
+    >>> norm = simple_norm(data, 'sqrt', percent=99.5)
+    >>> fig, ax = plt.subplots(figsize=(10, 6.5))
+    >>> ax.imshow(data, norm=norm, origin='lower')
+    >>> status = adaptive_cat.adaptive_status
+    >>> for code, color in ((0, 'white'), (7, 'red')):
+    ...     labels = adaptive_cat.labels[status == code]
+    ...     sub_cat = adaptive_cat.select_labels(labels)
+    ...     sub_cat.plot_adaptive_apertures(ax=ax, scale=2.0, color=color)
+
+.. plot::
+
+    import matplotlib.pyplot as plt
+    from astropy.convolution import convolve
+    from astropy.visualization import simple_norm
+    from photutils.background import Background2D, MedianBackground
+    from photutils.datasets import make_100gaussians_image
+    from photutils.segmentation import (SourceCatalog, detect_sources,
+                                        make_2dgaussian_kernel)
+
+    data = make_100gaussians_image()
+    bkg_estimator = MedianBackground()
+    bkg = Background2D(data, (50, 50), filter_size=(3, 3),
+                       bkg_estimator=bkg_estimator)
+    data -= bkg.background  # subtract the background
+    threshold = 1.5 * bkg.background_rms
+    kernel = make_2dgaussian_kernel(3.0, size=5)
+    convolved_data = convolve(data, kernel)
+    segment_map = detect_sources(convolved_data, threshold, n_pixels=10)
+    adaptive_cat = SourceCatalog(data, segment_map,
+                                 convolved_data=convolved_data)
+
+    norm = simple_norm(data, 'sqrt', percent=99.5)
+    fig, ax = plt.subplots(figsize=(10, 6.5))
+    ax.imshow(data, norm=norm, origin='lower')
+    ax.set_title('Data with 2-sigma adaptive moments ellipses')
+    status = adaptive_cat.adaptive_status
+    for code, color in ((0, 'white'), (7, 'red')):
+        labels = adaptive_cat.labels[status == code]
+        sub_cat = adaptive_cat.select_labels(labels)
+        sub_cat.plot_adaptive_apertures(ax=ax, scale=2.0, color=color)
+    fig.tight_layout()
+
 
 Quality Flags
 -------------

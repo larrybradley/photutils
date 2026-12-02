@@ -140,7 +140,10 @@ New Features
     ``rho4_adaptive``, and ``adaptive_status``. The moments are
     measured on the unconvolved data with an elliptical Gaussian
     weight, and ``flux_adaptive`` is a forced flux that uses the
-    fit of the ``detection_catalog`` when one is input. [#2588]
+    fit of the ``detection_catalog`` when one is input. The new
+    ``make_adaptive_apertures`` and ``plot_adaptive_apertures``
+    methods make and plot the elliptical apertures of the fitted
+    Gaussians. [#2588]
 
 Bug Fixes
 ^^^^^^^^^

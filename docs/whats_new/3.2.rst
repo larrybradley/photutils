@@ -333,7 +333,12 @@ code that reports sources that could not be fit. For a
 
 When a ``detection_catalog`` is input, the fit is made on the
 detection image and ``flux_adaptive`` is measured on the input data.
-See :ref:`photutils-segmentation-adaptive-moments` for more details.
+The ellipses of the fitted Gaussians can be made as elliptical
+apertures with
+`~photutils.segmentation.SourceCatalog.make_adaptive_apertures` and
+plotted with
+`~photutils.segmentation.SourceCatalog.plot_adaptive_apertures`. See
+:ref:`photutils-segmentation-adaptive-moments` for more details.
 
 
 Dependency Version Updates
