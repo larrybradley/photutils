@@ -132,23 +132,33 @@ def _fit(data, *, segm=None, mask=None, labels=(1,), xcen0, ycen0,
         max_iter=max_iter))
 
 
-def _flux(data, row, *, local_bkg=0.0, seg_method=0):
+def _flux_and_err(data, row, *, error=None, mask=None, local_bkg=0.0,
+                  seg_method=0):
     """
     Run batch_adaptive_flux for one source with the (x, y, mxx, myy,
-    mxy) of a fit row and return the scalar flux.
+    mxy) of a fit row and return the ``(flux, flux_err)`` row.
     """
     data = np.ascontiguousarray(data)
+    if mask is None:
+        mask = np.zeros(data.shape, dtype=np.uint8)
 
     def one(value):
         return np.array([value], dtype=float)
 
     return batch_adaptive_flux(
-        data, mask=np.zeros(data.shape, dtype=np.uint8),
+        data, error=error, mask=mask,
         segm=np.ones(data.shape, dtype=np.intp),
         labels=np.array([1], dtype=np.intp), xcen=one(row[0]),
         ycen=one(row[1]), mxx=one(row[2]), myy=one(row[3]),
         mxy=one(row[4]), local_bkg=one(local_bkg),
         seg_method=seg_method)[0]
+
+
+def _flux(data, row, **kwargs):
+    """
+    Return the scalar flux of _flux_and_err.
+    """
+    return _flux_and_err(data, row, **kwargs)[0]
 
 
 def _e1e2(row):
@@ -423,8 +433,8 @@ def _scene_inputs(cat):
     sigma0[~np.isfinite(sigma0) | (sigma0 <= 0)] = 2.0
     n_sources = len(xcen0)
     skip = (~np.isfinite(xcen0) | ~np.isfinite(ycen0)).astype(np.uint8)
-    return {'data': arrays['data'], 'mask': arrays['mask'],
-            'segm': arrays['segm'],
+    return {'data': arrays['data'], 'error': arrays['error'],
+            'mask': arrays['mask'], 'segm': arrays['segm'],
             'labels': np.ascontiguousarray(cat.labels, dtype=np.intp),
             'xcen0': xcen0, 'ycen0': ycen0, 'sigma0': sigma0,
             'local_bkg': np.zeros(n_sources), 'skip': skip}
@@ -440,7 +450,8 @@ def _call_fit(inp, *, seg_method=4):
 
 def _call_flux(inp, fit, *, seg_method=4):
     return batch_adaptive_flux(
-        inp['data'], mask=inp['mask'], segm=inp['segm'],
+        inp['data'], error=inp['error'], mask=inp['mask'],
+        segm=inp['segm'],
         labels=inp['labels'], xcen=np.ascontiguousarray(fit[:, 0]),
         ycen=np.ascontiguousarray(fit[:, 1]),
         mxx=np.ascontiguousarray(fit[:, 2]),
@@ -477,17 +488,25 @@ def test_length_guard(scene, name):
         _call_fit(inp)
 
 
-@pytest.mark.parametrize('name', ['mask', 'segm'])
-def test_shape_guard(scene, name):
+@pytest.mark.parametrize('name', ['mask', 'segm', 'error'])
+def test_flux_shape_guard(scene, name):
     cat = make_catalog(scene)
     inp = _scene_inputs(cat)
     fit = _call_fit(inp)
     inp[name] = np.ascontiguousarray(inp[name][:-1])
     match = f'{name} must have the same shape as data'
     with pytest.raises(ValueError, match=match):
-        _call_fit(inp)
-    with pytest.raises(ValueError, match=match):
         _call_flux(inp, fit)
+
+
+@pytest.mark.parametrize('name', ['mask', 'segm'])
+def test_shape_guard(scene, name):
+    cat = make_catalog(scene)
+    inp = _scene_inputs(cat)
+    inp[name] = np.ascontiguousarray(inp[name][:-1])
+    match = f'{name} must have the same shape as data'
+    with pytest.raises(ValueError, match=match):
+        _call_fit(inp)
 
 
 @pytest.mark.parametrize('name', ['xcen', 'ycen', 'mxx', 'myy', 'mxy',
@@ -500,7 +519,7 @@ def test_flux_length_guard(name):
     match = f'{name} must have the same length as labels'
     with pytest.raises(ValueError, match=match):
         batch_adaptive_flux(
-            data, mask=np.zeros(data.shape, dtype=np.uint8),
+            data, error=None, mask=np.zeros(data.shape, dtype=np.uint8),
             segm=np.ones(data.shape, dtype=np.intp),
             labels=np.array([1], dtype=np.intp), seg_method=0, **kwargs)
 
@@ -535,15 +554,76 @@ def test_forced_flux_not_positive_definite():
 def test_forced_flux_no_pixels():
     data = _make_reference_image('gauss')
     row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
-    flux = batch_adaptive_flux(
-        data, mask=np.ones(data.shape, dtype=np.uint8),
-        segm=np.ones(data.shape, dtype=np.intp),
-        labels=np.array([1], dtype=np.intp),
-        xcen=np.array([row[0]]), ycen=np.array([row[1]]),
-        mxx=np.array([row[2]]), myy=np.array([row[3]]),
-        mxy=np.array([row[4]]), local_bkg=np.array([0.0]),
-        seg_method=0)[0]
+    mask = np.ones(data.shape, dtype=np.uint8)
+    flux, flux_err = _flux_and_err(data, row, mask=mask)
     assert flux == 0.0
+    assert np.isnan(flux_err)
+    flux, flux_err = _flux_and_err(data, row, mask=mask,
+                                   error=np.ones(data.shape))
+    assert flux == 0.0
+    assert flux_err == 0.0
+
+
+def _reference_flux_err(error, row, bad):
+    """
+    Compute ``2 * sqrt(sum((W * error)**2))`` by brute force over the
+    pixels inside the weight window that are not flagged in ``bad``.
+    """
+    x, y, mxx, myy, mxy = row[:5]
+    det = mxx * myy - mxy**2
+    yy, xx = np.mgrid[0:error.shape[0], 0:error.shape[1]]
+    dx = xx - x
+    dy = yy - y
+    rho2 = (myy * dx * dx - 2.0 * mxy * dx * dy + mxx * dy * dy) / det
+    inside = (rho2 <= -2.0 * np.log(1.0e-7)) & ~bad
+    weight = np.exp(-0.5 * rho2[inside])
+    return 2.0 * np.sqrt(np.sum((weight * error[inside])**2))
+
+
+@pytest.mark.parametrize('dtype', [np.float64, np.float32])
+def test_forced_flux_error(dtype):
+    data = _make_reference_image('noisy').astype(dtype)
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
+    rng = np.random.default_rng(5)
+    error = rng.uniform(0.3, 0.7, data.shape).astype(dtype)
+    mask = np.zeros(data.shape, dtype=np.uint8)
+    mask[30:34, 27:30] = 1
+
+    flux, flux_err = _flux_and_err(data, row, error=error, mask=mask)
+    assert flux == _flux(data, row, mask=mask)
+    expected = _reference_flux_err(error.astype(float), row, mask != 0)
+    assert_allclose(flux_err, expected, rtol=1e-12)
+
+    # For a constant error on a well-sampled Gaussian weight, the flux
+    # error is twice the error times sqrt(pi) times the fourth root of
+    # the determinant of M
+    flux_err = _flux_and_err(data, row,
+                             error=np.full(data.shape, 0.5, dtype=dtype))[1]
+    sigma = (row[2] * row[3] - row[4]**2)**0.25
+    assert_allclose(flux_err, 2.0 * 0.5 * np.sqrt(np.pi) * sigma, rtol=1e-6)
+
+
+def test_forced_flux_error_none_and_nan():
+    data = _make_reference_image('gauss')
+    row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0].copy()
+    flux, flux_err = _flux_and_err(data, row)
+    assert np.isfinite(flux)
+    assert np.isnan(flux_err)
+
+    # A nonfinite error inside the window gives a NaN flux error
+    error = np.ones(data.shape)
+    error[32, 32] = np.nan
+    flux, flux_err = _flux_and_err(data, row, error=error)
+    assert np.isfinite(flux)
+    assert np.isnan(flux_err)
+
+    # Nonfinite or not positive-definite moments give NaN for both
+    for bad_row in ([31.7, 32.4, np.nan, 5.0, 0.0],
+                    [31.7, 32.4, 1.0, 1.0, 2.0]):
+        flux, flux_err = _flux_and_err(data, bad_row,
+                                       error=np.ones(data.shape))
+        assert np.isnan(flux)
+        assert np.isnan(flux_err)
 
 
 @pytest.mark.parametrize('method', ['none', 'mask', 'correct'])
@@ -557,7 +637,7 @@ def test_batch_scene(scene, method):
     fit = _call_fit(inp, seg_method=seg_method)
     flux = _call_flux(inp, fit, seg_method=seg_method)
     assert fit.shape == (len(inp['labels']), 8)
-    assert flux.shape == (len(inp['labels']),)
+    assert flux.shape == (len(inp['labels']), 2)
 
     status = fit[:, 6]
     assert status[0] == 2
@@ -566,7 +646,7 @@ def test_batch_scene(scene, method):
     good = (status == 0) | (status == 7)
     assert np.any(good)
     assert np.all(np.isfinite(fit[good, :6]))
-    assert np.all(np.isfinite(flux[good]))
+    assert np.all(np.isfinite(flux[good, 0]))
     assert np.all(np.isnan(fit[~good, :6]))
     assert np.all(np.isnan(flux[~good]))
 

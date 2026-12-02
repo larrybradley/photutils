@@ -894,6 +894,7 @@ The adaptive properties have the suffix ``_adaptive``. They are
 `~photutils.segmentation.SourceCatalog.e1_adaptive`,
 `~photutils.segmentation.SourceCatalog.e2_adaptive`,
 `~photutils.segmentation.SourceCatalog.flux_adaptive`,
+`~photutils.segmentation.SourceCatalog.flux_adaptive_err`,
 `~photutils.segmentation.SourceCatalog.rho4_adaptive`,
 `~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`, and
 `~photutils.segmentation.SourceCatalog.n_iter_adaptive`. The
@@ -998,7 +999,10 @@ are the fit to the detection image, and
 in the input ``data`` with the detection catalog's weight, which
 gives a consistent flux across bands. In this case, the local
 background of the input catalog is subtracted from its flux. The
-`~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`
+`~photutils.segmentation.SourceCatalog.flux_adaptive_err` property
+is the flux error, ``2 * sqrt(sum((W * error)**2))``, from the input
+``error`` array. It treats the weight as fixed, so it is a lower bound.
+The `~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`
 property is also a forced measurement. With a ``detection_catalog``,
 it is the fraction of the pixels within the detection catalog's 3-sigma
 ellipse that are unusable in the input catalog, so it flags a

@@ -493,6 +493,7 @@ def batch_centroid_win(const real_t[:, ::1] data, *,
 
 
 cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
+                                     const real_t *error,
                                      const unsigned char *mask,
                                      const seg_t *segm,
                                      Py_ssize_t nx_data,
@@ -501,7 +502,7 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
                                      double local_bkg, double x0,
                                      double y0, double mxx, double mxy,
                                      double myy, double rho2_max,
-                                     double *sums,
+                                     double *sums, double *var_sum,
                                      bint *clipped) noexcept nogil:
     """
     Accumulate the elliptical Gaussian-weighted sums of one source.
@@ -521,6 +522,11 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     are the pixel offsets from ``mu``. If ``M`` is not positive
     definite, all of the sums are NaN.
 
+    If ``error`` is not NULL, the sum of ``(W * error)**2`` over the
+    contributing pixels is written to ``var_sum``, which must then not
+    be NULL. A mirror-corrected pixel uses the error of its mirror
+    pixel. The sum is NaN if ``M`` is not positive definite.
+
     If ``clipped`` is not NULL, it is set to whether the window
     bounding box extends past the image edge.
 
@@ -539,12 +545,16 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
 
     for k in range(7):
         sums[k] = 0.0
+    if error != NULL:
+        var_sum[0] = 0.0
     if clipped != NULL:
         clipped[0] = False
     # The negated test is also true for NaN moments
     if not (det > 0.0 and mxx > 0.0 and myy > 0.0):
         for k in range(7):
             sums[k] = NAN
+        if error != NULL:
+            var_sum[0] = NAN
         return 0
 
     cdef double minv_xx = myy / det
@@ -583,9 +593,10 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     cdef Py_ssize_t n_pixels = 0
     cdef Py_ssize_t ix, iy, six, siy
     cdef double ddx, ddy, bq, cq, disc, sqrt_disc, fxa, fxb
-    cdef double minv_yy_ddy2, rho2, wv, wv_dx, wv_dy
+    cdef double minv_yy_ddy2, rho2, weight, wv, wv_dx, wv_dy, werr
     cdef double a_sum = 0.0, bx = 0.0, by = 0.0
     cdef double cxx = 0.0, cxy = 0.0, cyy = 0.0, rho4w = 0.0
+    cdef double var = 0.0
 
     for iy in range(iy0, iy1):
         ddy = iy - y0
@@ -613,8 +624,8 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
                 continue
             ddx = ix - x0
             rho2 = minv_yy_ddy2 + bq * ddx + minv_xx * ddx * ddx
-            wv = exp(-0.5 * rho2) * (data[siy * nx_data + six]
-                                     - local_bkg)
+            weight = exp(-0.5 * rho2)
+            wv = weight * (data[siy * nx_data + six] - local_bkg)
             wv_dx = wv * ddx
             wv_dy = wv * ddy
             a_sum += wv
@@ -624,6 +635,9 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
             cxy += wv_dx * ddy
             cyy += wv_dy * ddy
             rho4w += wv * rho2 * rho2
+            if error != NULL:
+                werr = weight * error[siy * nx_data + six]
+                var += werr * werr
             n_pixels += 1
 
     sums[0] = a_sum
@@ -633,6 +647,8 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     sums[4] = cxy
     sums[5] = cyy
     sums[6] = rho4w
+    if error != NULL:
+        var_sum[0] = var
     return n_pixels
 
 
@@ -748,9 +764,9 @@ cdef int _adaptive_moments_source(const real_t *data,
             status = 4
             break
         n_pixels = _adaptive_accumulate(
-            data, mask, segm, nx_data, ny_data, label, seg_method,
+            data, NULL, mask, segm, nx_data, ny_data, label, seg_method,
             local_bkg, x, y, mxx, mxy, myy, _ADAPTIVE_RHO2_MAX, sums,
-            &clipped)
+            NULL, &clipped)
 
         # Step 3. The negated test is also true for a NaN amplitude.
         amp = sums[0]
@@ -1008,6 +1024,7 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
 
 
 def batch_adaptive_flux(const real_t[:, ::1] data, *,
+                        const real_t[:, ::1] error,
                         const unsigned char[:, ::1] mask,
                         const seg_t[:, ::1] segm,
                         const Py_ssize_t[::1] labels,
@@ -1019,21 +1036,28 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
                         const double[::1] local_bkg,
                         int seg_method):
     """
-    Compute forced adaptive fluxes for many sources in one call.
+    Compute forced adaptive fluxes and their errors for many sources
+    in one call.
 
     For each source, the pixels are weighted by the fixed elliptical
-    Gaussian ``exp(-rho**2 / 2)``, with ``rho**2 = (x - mu)^T M^-1 (x -
-    mu)``, center ``mu = (xcen, ycen)``, and covariance ``M``, and the
-    flux is twice the weighted sum. This is the flux of the best-fit
-    elliptical Gaussian when ``mu`` and ``M`` are the adaptive moments
-    of the source (see `batch_adaptive_moments`). The window, masking,
-    neighbor handling, and local background subtraction are those of
-    one `batch_adaptive_moments` iteration.
+    Gaussian ``W = exp(-rho**2 / 2)``, with ``rho**2 = (x - mu)^T M^-1
+    (x - mu)``, center ``mu = (xcen, ycen)``, and covariance ``M``, and
+    the flux is twice the weighted sum. This is the flux of the
+    best-fit elliptical Gaussian when ``mu`` and ``M`` are the adaptive
+    moments of the source (see `batch_adaptive_moments`). The window,
+    masking, neighbor handling, and local background subtraction are
+    those of one `batch_adaptive_moments` iteration. The flux error is
+    ``2 * sqrt(sum((W * error)**2))`` over the same pixels, with the
+    weight treated as fixed.
 
     Parameters
     ----------
     data : 2D ndarray of float32 or float64 (C-contiguous)
         The data array.
+
+    error : 2D ndarray (C-contiguous) or `None`
+        The 1-sigma error array with the same dtype and shape as
+        ``data``. If `None`, the flux errors are NaN.
 
     mask : 2D ndarray of uint8 (C-contiguous)
         A mask array where nonzero values indicate masked (excluded)
@@ -1065,12 +1089,14 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
 
     Returns
     -------
-    result : 1D ndarray of float64
-        The forced flux for each source, with shape ``(n_sources,)``.
-        The flux is NaN where any per-source input is not finite or
-        where the covariance is not positive definite. It is not
-        required to be positive, and it is zero when no pixel
-        contributes.
+    result : 2D ndarray of float64
+        The forced flux and its error for each source, with shape
+        ``(n_sources, 2)`` and columns ``(flux, flux_err)``. The row
+        is NaN where any per-source input is not finite or where the
+        covariance is not positive definite. The flux is not required
+        to be positive, and the flux and its error are zero when no
+        pixel contributes. The error column is NaN if ``error`` is
+        `None`.
 
     Raises
     ------
@@ -1082,6 +1108,7 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
     cdef Py_ssize_t n_src = labels.shape[0]
     cdef Py_ssize_t ny_data = data.shape[0]
     cdef Py_ssize_t nx_data = data.shape[1]
+    cdef bint has_error = error is not None
 
     _check_length(xcen.shape[0], n_src, 'xcen')
     _check_length(ycen.shape[0], n_src, 'ycen')
@@ -1093,10 +1120,17 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
                  'mask', 'data')
     _check_shape(segm.shape[0], segm.shape[1], ny_data, nx_data,
                  'segm', 'data')
+    if has_error:
+        _check_shape(error.shape[0], error.shape[1], ny_data, nx_data,
+                     'error', 'data')
 
-    flux_arr = np.empty(n_src)
-    cdef double[::1] flux = flux_arr
+    flux_arr = np.empty((n_src, 2))
+    cdef double[:, ::1] flux = flux_arr
+    cdef const real_t *err_ptr = NULL
+    if has_error:
+        err_ptr = &error[0, 0]
     cdef double sums[7]
+    cdef double var_sum = NAN
 
     cdef Py_ssize_t i
     with nogil:
@@ -1104,14 +1138,16 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
             if not (isfinite(xcen[i]) and isfinite(ycen[i])
                     and isfinite(mxx[i]) and isfinite(myy[i])
                     and isfinite(mxy[i]) and isfinite(local_bkg[i])):
-                flux[i] = NAN
+                flux[i, 0] = NAN
+                flux[i, 1] = NAN
                 continue
-            _adaptive_accumulate(&data[0, 0], &mask[0, 0], &segm[0, 0],
-                                 nx_data, ny_data, labels[i], seg_method,
-                                 local_bkg[i], xcen[i], ycen[i], mxx[i],
-                                 mxy[i], myy[i], _ADAPTIVE_RHO2_MAX, sums,
-                                 NULL)
-            flux[i] = 2.0 * sums[0]
+            _adaptive_accumulate(&data[0, 0], err_ptr, &mask[0, 0],
+                                 &segm[0, 0], nx_data, ny_data, labels[i],
+                                 seg_method, local_bkg[i], xcen[i],
+                                 ycen[i], mxx[i], mxy[i], myy[i],
+                                 _ADAPTIVE_RHO2_MAX, sums, &var_sum, NULL)
+            flux[i, 0] = 2.0 * sums[0]
+            flux[i, 1] = 2.0 * sqrt(var_sum)
     return flux_arr
 
 
@@ -1215,13 +1251,13 @@ def batch_adaptive_masked_fraction(const real_t[:, ::1] data, *,
                                            _ADAPTIVE_MASKED_RHO2)
             if n_total <= 0.0:
                 continue
-            n_used = _adaptive_accumulate(&data[0, 0], &mask[0, 0],
+            n_used = _adaptive_accumulate(&data[0, 0], NULL, &mask[0, 0],
                                           &segm[0, 0], nx_data, ny_data,
                                           labels[i], seg_method, 0.0,
                                           xcen[i], ycen[i], mxx[i],
                                           mxy[i], myy[i],
                                           _ADAPTIVE_MASKED_RHO2, sums,
-                                          NULL)
+                                          NULL, NULL)
             fraction[i] = 1.0 - n_used / n_total
     return fraction_arr
 

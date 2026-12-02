@@ -137,7 +137,7 @@ New Features
     ``sigma_adaptive``, ``semimajor_axis_adaptive``,
     ``semiminor_axis_adaptive``, ``orientation_adaptive``,
     ``e1_adaptive``, ``e2_adaptive``, ``flux_adaptive``,
-    ``rho4_adaptive``, ``adaptive_status``,
+    ``flux_adaptive_err``, ``rho4_adaptive``, ``adaptive_status``,
     ``masked_fraction_adaptive``, and ``n_iter_adaptive``. The
     moments are measured on the unconvolved data with an elliptical
     Gaussian weight, and ``flux_adaptive`` is a forced flux that uses

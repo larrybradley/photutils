@@ -3433,6 +3433,32 @@ class SourceCatalog:
         return self._adaptive_moments_results[:, 5].copy()
 
     @cached_property
+    def _adaptive_flux_results(self):
+        """
+        The forced adaptive moments flux and its error as a 2D array
+        with columns ``(flux, flux_err)`` and shape ``(n_labels, 2)``.
+
+        This is the single computation behind `flux_adaptive` and
+        `flux_adaptive_err`. The error column is NaN if ``error`` was
+        not input.
+        """
+        fit = self._adaptive_moments_results
+        arrays = self._get_batch_arrays()
+        return self._threaded_batch(
+            batch_adaptive_flux,
+            {'labels': self._batch_labels(),
+             'xcen': np.ascontiguousarray(fit[:, 0]),
+             'ycen': np.ascontiguousarray(fit[:, 1]),
+             'mxx': np.ascontiguousarray(fit[:, 2]),
+             'myy': np.ascontiguousarray(fit[:, 3]),
+             'mxy': np.ascontiguousarray(fit[:, 4]),
+             'local_bkg': np.ascontiguousarray(self._local_background,
+                                               dtype=np.float64)},
+            data=arrays['data'], error=arrays['error'],
+            mask=arrays['mask'], segm=arrays['segm'],
+            seg_method=SEG_METHOD_CODES[self.aperture_mask_method])
+
+    @cached_property
     def flux_adaptive(self):
         """
         The flux of the best-fit adaptive moments Gaussian, ``2 *
@@ -3446,23 +3472,32 @@ class SourceCatalog:
         local-background subtracted. It is NaN where the fit failed.
         See `covariance_adaptive` for details about the algorithm.
         """
-        fit = self._adaptive_moments_results
-        arrays = self._get_batch_arrays()
-        flux = self._threaded_batch(
-            batch_adaptive_flux,
-            {'labels': self._batch_labels(),
-             'xcen': np.ascontiguousarray(fit[:, 0]),
-             'ycen': np.ascontiguousarray(fit[:, 1]),
-             'mxx': np.ascontiguousarray(fit[:, 2]),
-             'myy': np.ascontiguousarray(fit[:, 3]),
-             'mxy': np.ascontiguousarray(fit[:, 4]),
-             'local_bkg': np.ascontiguousarray(self._local_background,
-                                               dtype=np.float64)},
-            data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
-            seg_method=SEG_METHOD_CODES[self.aperture_mask_method])
+        flux = self._adaptive_flux_results[:, 0].copy()
         if self._data_unit is not None:
             flux <<= self._data_unit
         return flux
+
+    @cached_property
+    def flux_adaptive_err(self):
+        """
+        The error of the adaptive moments flux (`flux_adaptive`), ``2 *
+        sqrt(sum((W * error)**2))``.
+
+        The sum is over the pixels that contribute to `flux_adaptive`,
+        with the input ``error`` values of this catalog. If ``error``
+        was not input, then the errors are NaN. The error is NaN where
+        the fit failed.
+
+        The weight function ``W`` is treated as fixed. Its center and
+        covariance are themselves measured from the data, and the flux
+        variation from that uncertainty is not propagated. The
+        uncertainty of the local background is also not propagated. The
+        error is therefore a lower bound.
+        """
+        flux_err = self._adaptive_flux_results[:, 1].copy()
+        if self._data_unit is not None:
+            flux_err <<= self._data_unit
+        return flux_err
 
     @cached_property
     def masked_fraction_adaptive(self):

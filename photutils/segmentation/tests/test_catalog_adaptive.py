@@ -30,12 +30,13 @@ PROPERTY_NAMES = (
     'cutout_centroid_adaptive', 'covariance_adaptive', 'sigma_adaptive',
     'semimajor_axis_adaptive', 'semiminor_axis_adaptive',
     'orientation_adaptive', 'e1_adaptive', 'e2_adaptive', 'flux_adaptive',
-    'rho4_adaptive', 'adaptive_status', 'masked_fraction_adaptive',
-    'n_iter_adaptive')
+    'flux_adaptive_err', 'rho4_adaptive', 'adaptive_status',
+    'masked_fraction_adaptive', 'n_iter_adaptive')
 
 # The properties that are forced measurements on the catalog's own
 # data when a detection catalog is input
-FORCED_NAMES = ('flux_adaptive', 'masked_fraction_adaptive')
+FORCED_NAMES = ('flux_adaptive', 'flux_adaptive_err',
+                'masked_fraction_adaptive')
 
 
 def _value(array):
@@ -83,7 +84,8 @@ def _driver_values(cat):
         local_bkg=local_bkg, skip=skip, seg_method=seg_method,
         max_iter=400)
     flux = batch_adaptive_flux(
-        arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
+        arrays['data'], error=arrays['error'], mask=arrays['mask'],
+        segm=arrays['segm'],
         labels=labels, xcen=np.ascontiguousarray(fit[:, 0]),
         ycen=np.ascontiguousarray(fit[:, 1]),
         mxx=np.ascontiguousarray(fit[:, 2]),
@@ -118,7 +120,8 @@ def _driver_values(cat):
             0.5 * np.arctan2(2 * mxy, mxx - myy)),
         'e1_adaptive': (mxx - myy) / (mxx + myy),
         'e2_adaptive': 2 * mxy / (mxx + myy),
-        'flux_adaptive': flux,
+        'flux_adaptive': flux[:, 0],
+        'flux_adaptive_err': flux[:, 1],
         'rho4_adaptive': fit[:, 5],
         'adaptive_status': status,
         'masked_fraction_adaptive': masked_fraction,
@@ -131,6 +134,7 @@ def test_catalog_adaptive_matches_driver(scene):
     expected = _driver_values(cat)
     assert set(expected) == set(PROPERTY_NAMES)
     assert np.any(np.isfinite(expected['sigma_adaptive']))
+    assert np.any(np.isfinite(expected['flux_adaptive_err']))
     for name in PROPERTY_NAMES:
         value = _value(getattr(cat, name))
         if name == 'orientation_adaptive':
@@ -285,8 +289,8 @@ def test_catalog_adaptive_detcat(scene):
 
 def test_catalog_adaptive_detcat_own_mask():
     """
-    Test that the forced measurements use the mask of the catalog,
-    with the fit of the detection catalog.
+    Test that the forced measurements use the mask and error of the
+    catalog, with the fit of the detection catalog.
     """
     cov = np.eye(2) * 9.0
     data = _gaussian_image(cov)
@@ -294,13 +298,17 @@ def test_catalog_adaptive_detcat_own_mask():
     cat_det = SourceCatalog(data, segm)
     mask = np.zeros(data.shape, dtype=bool)
     mask[:, 28:33] = True
-    cat = SourceCatalog(data, segm, mask=mask, detection_catalog=cat_det)
+    error = np.full(data.shape, 2.0)
+    cat = SourceCatalog(data, segm, error=error, mask=mask,
+                        detection_catalog=cat_det)
 
     assert_array_equal(cat.adaptive_status, 0)
     assert_array_equal(cat.covariance_adaptive, cat_det.covariance_adaptive)
     assert cat_det.masked_fraction_adaptive[0] == 0.0
     assert 0.1 < cat.masked_fraction_adaptive[0] < 0.5
     assert cat.flux_adaptive[0] < 0.5 * cat_det.flux_adaptive[0]
+    assert np.isnan(cat_det.flux_adaptive_err[0])
+    assert 0.0 < cat.flux_adaptive_err[0] < np.inf
 
     # A source that is completely masked in this catalog still has the
     # aperture of the detection catalog fit
@@ -335,6 +343,30 @@ def test_catalog_adaptive_not_converged(monkeypatch):
     assert cat.make_adaptive_apertures() == [None]
     assert cat.make_adaptive_models() == [None]
     assert_array_equal(cat.make_adaptive_model_image(), 0.0)
+
+
+def test_catalog_flux_adaptive_err():
+    """
+    Test the flux error of a well-sampled Gaussian with a constant
+    error, ``2 * error * sqrt(pi) * sigma_adaptive``.
+    """
+    cov = np.array([[9.0, 2.0], [2.0, 5.0]])
+    data = _gaussian_image(cov)
+    segm = detect_sources(data, 0.01 * data.max(), n_pixels=10)
+    cat = SourceCatalog(data, segm)
+    assert np.all(np.isnan(cat.flux_adaptive_err))
+
+    error = np.full(data.shape, 0.7)
+    cat = SourceCatalog(data, segm, error=error)
+    expected = 2.0 * 0.7 * np.sqrt(np.pi) * cat.sigma_adaptive.value
+    assert_allclose(cat.flux_adaptive_err, expected, rtol=1e-6)
+
+    cat = SourceCatalog(data * u.Jy, segm, error=error * u.Jy)
+    assert cat.flux_adaptive_err.unit == u.Jy
+    assert_allclose(cat.flux_adaptive_err.value, expected, rtol=1e-6)
+    scalar = cat[0]
+    assert scalar.flux_adaptive_err.unit == u.Jy
+    assert np.ndim(scalar.flux_adaptive_err.value) == 0
 
 
 def test_catalog_adaptive_local_bkg():
@@ -399,7 +431,7 @@ def test_adaptive_not_triggered_by_defaults(scene):
     assert cat.flags is not None
     assert '_adaptive_moments_batch' not in cat.__dict__
     assert '_adaptive_moments_results' not in cat.__dict__
-    assert 'flux_adaptive' not in cat.__dict__
+    assert '_adaptive_flux_results' not in cat.__dict__
     assert not set(PROPERTY_NAMES) & set(cat.default_columns)
 
 
