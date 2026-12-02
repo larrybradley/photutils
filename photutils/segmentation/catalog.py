@@ -3204,7 +3204,8 @@ class SourceCatalog:
           underestimated).
 
         The adaptive properties are NaN for the codes 2 through 6.
-        This status is not part of `flags`.
+        This status is not part of `flags`. The limits for the codes 1,
+        5, and 6 are the defaults of GalSim (see `covariance_adaptive`).
         """
         return self._adaptive_moments_results[:, 6].astype(int)
 
@@ -3291,6 +3292,18 @@ class SourceCatalog:
         neighboring sources. The data are assumed to be background
         subtracted. If a ``detection_catalog`` was input, the fit is
         that of the detection catalog.
+
+        The iteration, its step bound of 0.25, its convergence
+        threshold of 1e-6, and its limits of 400 iterations, a 15 pixel
+        centroid drift, and a second moment of 8000 pixels squared
+        are those of the ``galsim.hsm.FindAdaptiveMom`` function and
+        the default ``galsim.hsm.HSMParams`` of GalSim (Rowe et al.
+        2015, Astronomy and Computing, 10, 121). GalSim's HSM module,
+        which implements this method, is described by Hirata & Seljak
+        (2003) and Mandelbaum et al. (2005, MNRAS 361, 1287). The drift
+        and second moment limits are in pixels, so the fit of a very
+        large source (with a sigma of tens of pixels or more) can fail
+        with an `adaptive_status` of 5 or 6.
 
         A failed fit is reported as NaN and is not replaced with the
         isophotal values. See `adaptive_status` for the codes.

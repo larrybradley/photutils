@@ -873,11 +873,13 @@ Adaptive Moments
 The adaptive moments of a source are the centroid, size, and shape of
 the elliptical Gaussian weight that best matches the source. They
 are measured by iteration with the method of Bernstein & Jarvis
-(2002, AJ, 123, 583) and Hirata & Seljak (2003, MNRAS, 343, 459), which
-is the method used by GalSim's ``FindAdaptiveMom``. At each step, the pixel values
-are weighted by the current elliptical Gaussian, and the weighted
-centroid and second moments define the next Gaussian. The iteration
-stops when the Gaussian no longer changes.
+(2002, AJ, 123, 583) and Hirata & Seljak (2003, MNRAS, 343, 459),
+which is the method used by GalSim's ``FindAdaptiveMom``. GalSim's
+HSM module, which implements it, is described by Hirata & Seljak
+(2003) and Mandelbaum et al. (2005, MNRAS, 361, 1287). At each step,
+the pixel values are weighted by the current elliptical Gaussian, and
+the weighted centroid and second moments define the next Gaussian. The
+iteration stops when the Gaussian no longer changes.
 
 The adaptive properties have the suffix ``_adaptive``. They are
 `~photutils.segmentation.SourceCatalog.centroid_adaptive`,
@@ -941,7 +943,11 @@ window extends past the image edge (see below). See
 `~photutils.segmentation.SourceCatalog.adaptive_status`
 for details. For status 1, the properties hold the last iterate, which
 can be unreliable, so exclude those sources along with the failures.
-The status is not part of the ``flags``.
+The status is not part of the ``flags``. The limits of 400 iterations,
+a 15 pixel centroid drift, and a second moment of 8000 pixels squared
+are the defaults of GalSim's ``HSMParams`` (Rowe et al. 2015, Astronomy
+and Computing, 10, 121). They are in pixels, so the fit of a very large
+source (with a sigma of tens of pixels or more) can fail.
 
 The weight window is clipped at the image edge, and masked pixels do
 not contribute. The adaptive moments of sources near the image edge or
