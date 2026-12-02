@@ -33,6 +33,10 @@ PROPERTY_NAMES = (
     'rho4_adaptive', 'adaptive_status', 'masked_fraction_adaptive',
     'n_iter_adaptive')
 
+# The properties that are forced measurements on the catalog's own
+# data when a detection catalog is input
+FORCED_NAMES = ('flux_adaptive', 'masked_fraction_adaptive')
+
 
 def _value(array):
     return getattr(array, 'value', array)
@@ -266,7 +270,7 @@ def test_catalog_adaptive_detcat(scene):
     cat = SourceCatalog(2 * data, segm, mask=scene['mask'],
                         detection_catalog=cat_det)
     fit_names = [name for name in PROPERTY_NAMES
-                 if name != 'flux_adaptive']
+                 if name not in FORCED_NAMES]
     for name in fit_names:
         assert_allclose(_value(getattr(cat, name)),
                         _value(getattr(cat_det, name)), rtol=0, atol=0,
@@ -274,6 +278,43 @@ def test_catalog_adaptive_detcat(scene):
     assert np.any(np.isfinite(cat_det.flux_adaptive))
     assert_allclose(cat.flux_adaptive, 2 * cat_det.flux_adaptive,
                     rtol=1e-12, equal_nan=True)
+    # The catalogs have the same mask
+    assert_array_equal(cat.masked_fraction_adaptive,
+                       cat_det.masked_fraction_adaptive)
+
+
+def test_catalog_adaptive_detcat_own_mask():
+    """
+    Test that the forced measurements use the mask of the catalog,
+    with the fit of the detection catalog.
+    """
+    cov = np.eye(2) * 9.0
+    data = _gaussian_image(cov)
+    segm = detect_sources(data, 0.01 * data.max(), n_pixels=10)
+    cat_det = SourceCatalog(data, segm)
+    mask = np.zeros(data.shape, dtype=bool)
+    mask[:, 28:33] = True
+    cat = SourceCatalog(data, segm, mask=mask, detection_catalog=cat_det)
+
+    assert_array_equal(cat.adaptive_status, 0)
+    assert_array_equal(cat.covariance_adaptive, cat_det.covariance_adaptive)
+    assert cat_det.masked_fraction_adaptive[0] == 0.0
+    assert 0.1 < cat.masked_fraction_adaptive[0] < 0.5
+    assert cat.flux_adaptive[0] < 0.5 * cat_det.flux_adaptive[0]
+
+    # A source that is completely masked in this catalog still has the
+    # aperture of the detection catalog fit
+    cat = SourceCatalog(data, segm, mask=segm.data != 0,
+                        detection_catalog=cat_det)
+    assert_array_equal(cat.adaptive_status, 0)
+    aperture = cat.make_adaptive_apertures()[0]
+    aperture_det = cat_det.make_adaptive_apertures()[0]
+    assert isinstance(aperture, EllipticalAperture)
+    assert_allclose(aperture.positions, aperture_det.positions)
+    assert aperture.a == aperture_det.a
+    assert np.isnan(cat.flux_adaptive[0])
+    assert cat.masked_fraction_adaptive[0] > 0.3
+    assert cat.make_adaptive_models() == [None]
 
 
 def test_catalog_adaptive_not_converged(monkeypatch):

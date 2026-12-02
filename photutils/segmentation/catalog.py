@@ -3465,11 +3465,11 @@ class SourceCatalog:
         return flux
 
     @cached_property
-    @use_detcat
     def masked_fraction_adaptive(self):
         """
         The fraction of the pixels within the 3-sigma ellipse of the
-        adaptive moments Gaussian that do not contribute to the fit.
+        adaptive moments Gaussian that do not contribute to the fit and
+        to `flux_adaptive`.
 
         The 3-sigma ellipse holds the pixel centers with ``rho**2 <=
         9``, where ``rho**2 = (x - mu)^T M^-1 (x - mu)`` for the
@@ -3479,11 +3479,18 @@ class SourceCatalog:
         data values, or belong to neighboring sources and are excluded
         by the ``aperture_mask_method``. With ``'correct'``, a neighbor
         pixel replaced by its mirrored value contributes. A nonzero
-        value means the fit may be biased (see `covariance_adaptive`).
+        value means the fit and `flux_adaptive` may be biased (see
+        `covariance_adaptive`).
 
-        The fraction is NaN where the fit failed (see
-        `adaptive_status`). If a ``detection_catalog`` was input, the
-        fraction is that of the detection catalog.
+        Like `flux_adaptive`, this is a forced measurement. If a
+        ``detection_catalog`` was input, the ellipse is that of the
+        detection catalog fit, and the pixels that do not contribute
+        are those of this catalog (its ``mask``, its nonfinite data
+        values, and its ``aperture_mask_method``). The fraction then
+        describes the `flux_adaptive` of this catalog. Use the
+        ``masked_fraction_adaptive`` of the detection catalog for the
+        fit itself. The fraction is NaN where the fit failed (see
+        `adaptive_status`).
         """
         fit = self._adaptive_moments_results
         arrays = self._get_batch_arrays()
@@ -3522,13 +3529,14 @@ class SourceCatalog:
             msg = 'scale must be a finite positive number'
             raise ValueError(msg)
 
+        # A failed fit has NaN parameters, so no sources are skipped
         xycen = self._array('centroid_adaptive')
         return self._make_elliptical_apertures(
             xcen=xycen[:, 0], ycen=xycen[:, 1],
             semimajor=self._array('semimajor_axis_adaptive').value,
             semiminor=self._array('semiminor_axis_adaptive').value,
             theta=self._array('orientation_adaptive').to_value(u.radian),
-            scale=scale, min_circ_radius=0.0)
+            scale=scale, min_circ_radius=0.0, skip=None)
 
     def make_adaptive_apertures(self, *, scale=1.0):
         """
@@ -5647,7 +5655,7 @@ class SourceCatalog:
 
     def _make_elliptical_apertures(self, *, xcen, ycen, semimajor,
                                    semiminor, theta, scale,
-                                   min_circ_radius):
+                                   min_circ_radius, skip):
         """
         Return a list of elliptical apertures from the scaled shape
         parameters of the sources.
@@ -5679,24 +5687,31 @@ class SourceCatalog:
             axes are zero only for a positive minimum circular radius,
             so a value of zero never makes an aperture.
 
+        skip : 1D bool `~numpy.ndarray` or `None`
+            `True` for the sources that get no aperture (e.g., the
+            sources that are completely masked). If `None`, no sources
+            are skipped.
+
         Returns
         -------
         result : list of `~photutils.aperture.PixelAperture`
             A list of `~photutils.aperture.EllipticalAperture` or
             `~photutils.aperture.CircularAperture` instances. The
             aperture will be `None` where the aperture center or scaled
-            elliptical shape parameters are not finite or where the
-            source is completely masked.
+            elliptical shape parameters are not finite or where
+            ``skip`` is `True`.
         """
         xcen = np.atleast_1d(xcen)
         ycen = np.atleast_1d(ycen)
         major_size = np.atleast_1d(semimajor) * scale
         minor_size = np.atleast_1d(semiminor) * scale
         theta = np.atleast_1d(theta)
+        if skip is None:
+            skip = np.zeros(len(xcen), dtype=bool)
 
         aperture = []
         for values in zip(xcen, ycen, major_size, minor_size, theta,
-                          self._all_masked, strict=True):
+                          skip, strict=True):
             if values[-1] or np.any(~np.isfinite(values[:-1])):
                 aperture.append(None)
                 continue
@@ -5950,7 +5965,7 @@ class SourceCatalog:
             semimajor=self.semimajor_axis.value,
             semiminor=self.semiminor_axis.value,
             theta=self.orientation.to_value(u.radian), scale=scale,
-            min_circ_radius=min_circ_radius)
+            min_circ_radius=min_circ_radius, skip=self._all_masked)
 
     @cached_property
     @use_detcat

@@ -997,7 +997,13 @@ are the fit to the detection image, and
 `~photutils.segmentation.SourceCatalog.flux_adaptive` measures the flux
 in the input ``data`` with the detection catalog's weight, which
 gives a consistent flux across bands. In this case, the local
-background of the input catalog is subtracted from its flux.
+background of the input catalog is subtracted from its flux. The
+`~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`
+property is also a forced measurement. With a ``detection_catalog``,
+it is the fraction of the pixels within the detection catalog's 3-sigma
+ellipse that are unusable in the input catalog, so it flags a
+`~photutils.segmentation.SourceCatalog.flux_adaptive` that is biased by
+the masked pixels of its own image.
 
 The ellipse of the fitted Gaussian of each source is available as an
 `~photutils.aperture.EllipticalAperture` from
