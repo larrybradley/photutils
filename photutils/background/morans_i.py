@@ -32,6 +32,10 @@ _N_SAMPLES = 1_000_000
 # used to estimate image statistics
 _MIN_SAMPLES = 1000
 
+# The approximate number of pixels in each band of rows in which the
+# data and weights that the kernel cannot read are converted
+_BAND_PIXELS = 2**21
+
 # The standard deviation of the statistic for uncorrelated noise is
 # about 0.5 / patch_size. Noise that is strongly correlated between
 # adjacent pixels increases it by up to about a factor of 2. A larger
@@ -251,6 +255,27 @@ def _image_scales(values):
     return min(mean_sq, _MAX_MEAN_SQ_RATIO * robust_std**2), max_abs
 
 
+def _kernel_ready(array, dtype):
+    """
+    Return whether the kernel can read an array without a copy.
+
+    Parameters
+    ----------
+    array : `~numpy.ndarray`
+        The array.
+
+    dtype : `~numpy.dtype`
+        The float32 or float64 data type that the kernel reads.
+
+    Returns
+    -------
+    ready : bool
+        Whether ``array`` is C-contiguous and has the data type
+        ``dtype`` in the native byte order.
+    """
+    return array.dtype == dtype and array.flags.c_contiguous
+
+
 def _validate_n_threads(n_threads):
     """
     Validate the number of threads.
@@ -320,11 +345,11 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
         raise ValueError(msg)
 
     # The kernel reads C-contiguous float32 or float64 values in the
-    # native byte order. Other data are copied to the narrower of the
-    # two types that holds all of their values.
+    # native byte order. Other data are converted to the narrower of
+    # the two types that holds all of their values.
     max_itemsize = 4 if data.dtype.kind == 'f' else 2
-    dtype = np.float32 if data.dtype.itemsize <= max_itemsize else np.float64
-    data = np.ascontiguousarray(data, dtype=dtype)
+    dtype = np.dtype(np.float32 if data.dtype.itemsize <= max_itemsize
+                     else np.float64)
 
     if (isinstance(patch_size, bool)
             or not isinstance(patch_size, (int, np.integer))
@@ -339,6 +364,7 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
             raise ValueError(msg)
 
     typical_weight = 1.0
+    weight_scale = None
     if weights is not None:
         weights, weights_mask = split_masked_array(weights, None)
         weights = _as_real_array(weights, 'weights')
@@ -362,14 +388,10 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
         # so they are divided by the typical weight when they are
         # converted. The statistic does not depend on the scale of the
         # weights.
-        if (data.dtype == np.float32 and weights.dtype.kind == 'f'
-                and weights.dtype.itemsize > data.dtype.itemsize):
-            scaled_weights = np.empty(weights.shape, dtype=np.float32)
-            np.divide(weights, typical_weight, out=scaled_weights)
-            weights = scaled_weights
+        if (dtype == np.float32 and weights.dtype.kind == 'f'
+                and weights.dtype.itemsize > dtype.itemsize):
+            weight_scale = typical_weight
             typical_weight = 1.0
-        else:
-            weights = np.ascontiguousarray(weights, dtype=data.dtype)
 
     if mask is not None:
         mask = np.ascontiguousarray(mask).view(np.uint8)
@@ -394,25 +416,52 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
     fraction = None
     if with_fraction:
         fraction = np.empty(data.shape, dtype=np.uint16)
-    calc_rows = partial(morans_i_rows, data, mask, weights, result, fraction,
-                        pedestal=pedestal, max_abs=max_abs,
-                        typical_weight=typical_weight,
-                        max_weight_ratio=_MAX_WEIGHT_RATIO,
-                        image_mean_sq=image_mean_sq, patch_size=patch_size,
-                        min_count=_MIN_PATCH_FRACTION * patch_size**2)
 
+    # The image is processed in bands of rows, with at least one band
+    # for each thread. Data and weights that the kernel cannot read
+    # are converted one band at a time, so that only a small part of
+    # a large image is copied at a time. They are divided into more
+    # bands to limit the size of those copies.
     ny = data.shape[0]
-    n_chunks = max(1, min(n_threads, ny))
-    if n_chunks == 1:
-        calc_rows(row_start=0, row_stop=ny)
-        return result, fraction
+    n_bands = max(1, min(n_threads, ny))
+    if not (_kernel_ready(data, dtype)
+            and (weights is None or _kernel_ready(weights, dtype))):
+        n_bands = max(n_bands, math.ceil(data.size / _BAND_PIXELS))
+        n_bands = min(n_bands, max(1, ny))
+    edges = np.linspace(0, ny, n_bands + 1).astype(int)
 
-    # Each thread writes a separate band of rows of the results.
-    edges = np.linspace(0, ny, n_chunks + 1).astype(int)
-    with ThreadPoolExecutor(max_workers=n_chunks) as executor:
-        list(executor.map(
-            lambda rows: calc_rows(row_start=rows[0], row_stop=rows[1]),
-            pairwise(edges)))
+    # The statistic of each row depends only on the rows within this
+    # many rows of it
+    margin = patch_size // 2 + 1
+
+    def calc_band(rows):
+        start, stop = rows
+        lower = max(start - margin, 0)
+        band = slice(lower, min(stop + margin, ny))
+        band_weights = None
+        if weight_scale is not None:
+            band_weights = np.empty(data[band].shape, dtype=dtype)
+            np.divide(weights[band], weight_scale, out=band_weights)
+        elif weights is not None:
+            band_weights = np.ascontiguousarray(weights[band], dtype=dtype)
+        morans_i_rows(
+            np.ascontiguousarray(data[band], dtype=dtype),
+            None if mask is None else mask[band], band_weights, result[band],
+            None if fraction is None else fraction[band], pedestal=pedestal,
+            max_abs=max_abs, typical_weight=typical_weight,
+            max_weight_ratio=_MAX_WEIGHT_RATIO, image_mean_sq=image_mean_sq,
+            patch_size=patch_size,
+            min_count=_MIN_PATCH_FRACTION * patch_size**2,
+            row_start=start - lower, row_stop=stop - lower)
+
+    # Each band writes separate rows of the results
+    bands = list(pairwise(edges))
+    if n_threads == 1 or n_bands == 1:
+        for rows in bands:
+            calc_band(rows)
+    else:
+        with ThreadPoolExecutor(max_workers=n_threads) as executor:
+            list(executor.map(calc_band, bands))
     return result, fraction
 
 
@@ -530,9 +579,11 @@ def make_morans_i_map(data, *, patch_size=21, mask=None, weights=None,
     column of the image, which is small compared to the image unless
     the patch is large. The data are processed as float32 values if
     their data type is float32, float16, or a boolean or integer type
-    with at most 16 bits, and as float64 values otherwise. Data that
-    are not a C-contiguous array of float32 or float64 values in the
-    native byte order are copied.
+    with at most 16 bits, and as float64 values otherwise. Data and
+    weights that are not C-contiguous arrays of those values in the
+    native byte order (e.g., the big-endian data of a FITS file) are
+    converted in bands of rows, so that only a small part of a large
+    image is copied at a time.
 
     Noise that is correlated between adjacent pixels (e.g., in
     resampled or drizzled images) has a positive Moran's I even without
