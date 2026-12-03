@@ -377,6 +377,7 @@ def test_catalog_adaptive_detcat_own_mask():
     assert aperture.a == aperture_det.a
     assert np.isnan(cat.flux_adaptive[0])
     assert cat.masked_fraction_adaptive[0] > 0.3
+    assert cat.make_adaptive_models() == [None]
 
 
 def test_catalog_adaptive_detcat_masked_window():
@@ -406,7 +407,6 @@ def test_catalog_adaptive_detcat_masked_window():
     assert np.isnan(cat.flux_adaptive_err[0])
     assert cat.make_adaptive_models() == [None]
     assert isinstance(cat.make_adaptive_apertures()[0], EllipticalAperture)
-    assert cat.make_adaptive_models() == [None]
 
 
 def test_catalog_adaptive_not_converged():

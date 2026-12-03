@@ -554,6 +554,10 @@ def test_forced_flux_not_positive_definite():
 def test_forced_flux_no_pixels():
     data = _make_reference_image('gauss')
     row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
+    # The fit and the unmasked flux are finite, so the NaN values below
+    # come only from the mask
+    assert np.all(np.isfinite(row))
+    assert np.isfinite(_flux(data, row))
     mask = np.ones(data.shape, dtype=np.uint8)
     flux, flux_err = _flux_and_err(data, row, mask=mask)
     assert np.isnan(flux)

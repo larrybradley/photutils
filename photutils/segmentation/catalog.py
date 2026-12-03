@@ -3489,11 +3489,17 @@ class SourceCatalog:
         the fit (those of the detection catalog if a
         ``detection_catalog`` was input), and the pixel values ``I``
         and the local background are those of this catalog. It is
-        local-background subtracted. It is NaN where the fit failed and
-        where no pixel of this catalog contributes (e.g., for a source
-        whose weight window is completely masked, where
-        `masked_fraction_adaptive` is 1). See `covariance_adaptive` for
+        local-background subtracted. See `covariance_adaptive` for
         details about the algorithm.
+
+        The flux is NaN where the fit failed, where the segment of the
+        source is completely masked in this catalog, and where no pixel
+        of the weight window contributes. The weight window extends to
+        about 5.7 sigma, where the weight falls to 1e-7, which is
+        beyond the 3-sigma ellipse of `masked_fraction_adaptive`. A
+        masked fraction of 1 therefore does not imply a NaN flux. Such
+        a flux can be finite, but it is measured only from the wings of
+        the weight function and is not meaningful.
         """
         flux = self._adaptive_flux_results[:, 0].copy()
         if self._data_unit is not None:
