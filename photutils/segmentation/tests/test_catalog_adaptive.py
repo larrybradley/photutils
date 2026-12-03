@@ -7,13 +7,14 @@ import astropy.units as u
 import numpy as np
 import pytest
 from astropy.convolution import convolve
+from astropy.coordinates import SkyCoord
 from astropy.stats import gaussian_sigma_to_fwhm
 from astropy.table import QTable
 from numpy.testing import assert_allclose, assert_array_equal
 
 from photutils.aperture import EllipticalAperture
 from photutils.aperture._segmentation import SEG_METHOD_CODES
-from photutils.datasets import make_100gaussians_image
+from photutils.datasets import make_100gaussians_image, make_gwcs, make_wcs
 from photutils.datasets.examples import _DATASETS_DATA_DIR
 from photutils.psf import GaussianPSF
 from photutils.segmentation import SourceCatalog, detect_sources
@@ -26,7 +27,7 @@ from photutils.segmentation.catalog import (_ADAPTIVE_MAX_ITER,
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
 from photutils.segmentation.utils import make_2dgaussian_kernel
-from photutils.utils._optional_deps import HAS_MATPLOTLIB
+from photutils.utils._optional_deps import HAS_GWCS, HAS_MATPLOTLIB
 
 PROPERTY_NAMES = (
     'centroid_adaptive', 'x_centroid_adaptive', 'y_centroid_adaptive',
@@ -248,6 +249,58 @@ def test_catalog_adaptive_edge_status():
     assert edge.adaptive_status == 7
     assert np.isfinite(edge.sigma_adaptive)
     assert np.isfinite(edge.flux_adaptive)
+
+
+def _check_sky_centroid_adaptive(wcs):
+    """
+    Check the sky coordinates of the adaptive moments centroids for a
+    catalog with one converged fit and one skipped fit.
+    """
+    cov = np.eye(2) * 4.0
+    data = (_gaussian_image(cov, shape=(61, 81), center=(30.3, 29.6))
+            + _gaussian_image(cov, shape=(61, 81), center=(60.2, 20.1)))
+    segm = detect_sources(data, 0.01 * data.max(), n_pixels=10)
+    assert segm.n_labels == 2
+    cat = SourceCatalog(data, segm, mask=segm.data == 2, wcs=wcs)
+    assert_array_equal(cat.adaptive_status, (0, 2))
+
+    sky = cat.sky_centroid_adaptive
+    assert isinstance(sky, SkyCoord)
+    assert sky.shape == (2,)
+    expected = wcs.pixel_to_world(*cat.centroid_adaptive[0])
+    assert sky[0].separation(expected).arcsec < 1e-6
+    assert sky[0].separation(cat.sky_centroid[0]).arcsec > 0
+    assert np.isnan(sky[1].ra)
+    assert np.isnan(sky[1].dec)
+
+    scalar = cat[0].sky_centroid_adaptive
+    assert scalar.isscalar
+    assert scalar.separation(expected).arcsec < 1e-6
+
+    # A detection catalog supplies the coordinates
+    cat2 = SourceCatalog(2 * data, segm, detection_catalog=cat)
+    assert cat2.sky_centroid_adaptive is sky
+
+    tbl = cat.to_table(columns=['label', 'sky_centroid_adaptive'])
+    assert isinstance(tbl['sky_centroid_adaptive'], SkyCoord)
+
+
+def test_sky_centroid_adaptive():
+    _check_sky_centroid_adaptive(make_wcs((61, 81)))
+
+
+@pytest.mark.skipif(not HAS_GWCS, reason='gwcs is required')
+def test_sky_centroid_adaptive_gwcs():
+    _check_sky_centroid_adaptive(make_gwcs((61, 81)))
+
+
+def test_sky_centroid_adaptive_no_wcs(scene):
+    cat = make_catalog(scene)
+    assert cat.wcs is None
+    sky = cat.sky_centroid_adaptive
+    assert len(sky) == cat.n_labels
+    assert all(value is None for value in sky)
+    assert cat[1].sky_centroid_adaptive is None
 
 
 def test_catalog_adaptive_slicing(scene):

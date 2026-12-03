@@ -3292,6 +3292,25 @@ class SourceCatalog:
 
     @cached_property
     @use_detcat
+    def sky_centroid_adaptive(self):
+        """
+        The sky coordinate of the adaptive moments centroid
+        (`centroid_adaptive`), returned as a
+        `~astropy.coordinates.SkyCoord` object.
+
+        The output coordinate frame is the same as the input ``wcs``.
+        The coordinate is NaN where the fit failed (see
+        `adaptive_status`).
+
+        `None` if ``wcs`` is not input.
+        """
+        if self.wcs is None:
+            return self._null_objects
+        return self.wcs.pixel_to_world(self.x_centroid_adaptive,
+                                       self.y_centroid_adaptive)
+
+    @cached_property
+    @use_detcat
     def _covariance_adaptive(self):
         """
         The ``(n_labels, 2, 2)`` adaptive moments covariance matrices

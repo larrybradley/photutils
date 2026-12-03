@@ -886,6 +886,7 @@ The names of the adaptive properties contain ``_adaptive``. They are
 `~photutils.segmentation.SourceCatalog.x_centroid_adaptive`,
 `~photutils.segmentation.SourceCatalog.y_centroid_adaptive`,
 `~photutils.segmentation.SourceCatalog.cutout_centroid_adaptive`,
+`~photutils.segmentation.SourceCatalog.sky_centroid_adaptive`,
 `~photutils.segmentation.SourceCatalog.covariance_adaptive`,
 `~photutils.segmentation.SourceCatalog.sigma_adaptive`,
 `~photutils.segmentation.SourceCatalog.semimajor_axis_adaptive`,
