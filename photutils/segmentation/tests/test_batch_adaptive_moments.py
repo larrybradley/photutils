@@ -739,11 +739,9 @@ def test_masked_fraction_correct_method():
     Test that neighbor pixels replaced by their mirrored values count as
     usable with the ``'correct'`` method.
 
-    The neighbor rows lie on one side of the center. Most neighbor
-    pixels inside the ellipse are replaced by their mirrored values. A
-    few on the rim of the ellipse are not, because the mirror center is
-    the rounded fit center, so their mirror pixels fall just outside
-    the window bounding box and they are excluded.
+    The neighbor rows lie on one side of the center and every mirror
+    pixel is available, so the fit and the flux use all of the pixels
+    inside the ellipse, including those on its rim.
     """
     data = _make_reference_image('gauss')
     row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
@@ -754,7 +752,78 @@ def test_masked_fraction_correct_method():
     corrected = _masked_fraction(data, row, segm=segm,
                                  seg_method=SEG_METHOD_CODES['correct'])
     assert masked > 0.0
-    assert 0.0 <= corrected < masked
+    assert corrected == 0.0
+
+
+def _unmirrored_neighbors(row, mask, segm, label=1):
+    """
+    Find the neighbor pixels that the ``'correct'`` method cannot
+    replace for a fit row, by brute force.
+
+    A neighbor pixel is replaced by the pixel mirrored across the
+    rounded fit center. The mirror pixel must lie in the bounding box
+    of the fit window, clipped to the image, and must be neither masked
+    nor a neighbor pixel.
+    """
+    x, y, mxx, myy = row[:4]
+    ny, nx = segm.shape
+    rho2_max = -2.0 * np.log(1.0e-7)
+    hx = np.sqrt(rho2_max * mxx)
+    hy = np.sqrt(rho2_max * myy)
+    ix0 = max(0, int(np.ceil(x - hx)))
+    ix1 = min(nx, int(np.floor(x + hx)) + 1)
+    iy0 = max(0, int(np.ceil(y - hy)))
+    iy1 = min(ny, int(np.floor(y + hy)) + 1)
+    ccx = int(x + 0.5)
+    ccy = int(y + 0.5)
+
+    neighbor = (segm != 0) & (segm != label)
+    bad = np.zeros(segm.shape, dtype=bool)
+    for iy, ix in np.argwhere(neighbor):
+        xm = 2 * ccx - ix
+        ym = 2 * ccy - iy
+        bad[iy, ix] = not (ix0 <= xm < ix1 and iy0 <= ym < iy1
+                           and not neighbor[ym, xm] and not mask[ym, xm])
+    return bad
+
+
+@pytest.mark.parametrize('case', ['rim_pixel', 'masked_mirror',
+                                  'neighbor_mirror', 'edge_mirror'])
+def test_masked_fraction_correct_matches_reference(case):
+    """
+    Test the masked fraction with the ``'correct'`` method against a
+    brute-force count.
+
+    The neighbor pixels that count as unusable must be exactly the
+    pixels that the fit and the flux do not replace. This includes a
+    neighbor pixel on the rim of the ellipse, whose mirror pixel lies
+    outside the bounding box of the ellipse but inside the fit window.
+    """
+    shape = (81, 81)
+    row = [30.4, 40.0, 9.0, 9.0, 0.0]
+    mask = np.zeros(shape, dtype=bool)
+    segm = np.ones(shape, dtype=np.intp)
+    if case == 'rim_pixel':
+        segm[40, 39] = 2
+    elif case == 'masked_mirror':
+        segm[44:, :] = 2
+        mask[30:34, 26:31] = True
+    elif case == 'neighbor_mirror':
+        segm[44:, :] = 2
+        segm[34:36, 28:32] = 3
+    elif case == 'edge_mirror':
+        row[0] = 3.3
+        segm[:, 5:] = 2
+
+    fraction = _masked_fraction(np.ones(shape), row, mask=mask, segm=segm,
+                                seg_method=SEG_METHOD_CODES['correct'])
+    bad = mask | _unmirrored_neighbors(row, mask, segm)
+    expected = _reference_masked_fraction(shape, row, bad)
+    assert_allclose(fraction, expected, rtol=0, atol=1e-12)
+    if case == 'rim_pixel':
+        assert fraction == 0.0
+    else:
+        assert fraction > 0.0
 
 
 def test_masked_fraction_nonfinite():

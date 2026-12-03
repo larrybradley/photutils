@@ -516,6 +516,12 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     excluded or mirror-corrected per ``seg_method``. Each pixel value
     has ``local_bkg`` subtracted.
 
+    The mirror pixel of a neighbor-source pixel may lie anywhere in the
+    bounding box of the fit window (``rho**2 <= _ADAPTIVE_RHO2_MAX``),
+    clipped to the image, whatever ``rho2_max`` is. A smaller window
+    therefore visits a subset of the pixels of the fit, with the same
+    outcome for each pixel.
+
     Writes ``(A, Bx, By, Cxx, Cxy, Cyy, rho4w)`` into ``sums``. These
     are the sums of ``W * I`` times ``1``, ``dx``, ``dy``, ``dx * dx``,
     ``dx * dy``, ``dy * dy``, and ``rho**4``, where ``dx`` and ``dy``
@@ -581,10 +587,18 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     # The negated test also rejects an empty window
     if not (fx0 < fx1 and fy0 < fy1):
         return 0
-    cdef Py_ssize_t ix0 = <Py_ssize_t>fx0
-    cdef Py_ssize_t ix1 = <Py_ssize_t>fx1
     cdef Py_ssize_t iy0 = <Py_ssize_t>fy0
     cdef Py_ssize_t iy1 = <Py_ssize_t>fy1
+    # The mirror limits are the bounding box of the fit window, clipped
+    # to the image
+    hx = sqrt(_ADAPTIVE_RHO2_MAX * mxx)
+    hy = sqrt(_ADAPTIVE_RHO2_MAX * myy)
+    cdef Py_ssize_t mx0 = <Py_ssize_t>fmax(0.0, ceil(x0 - hx))
+    cdef Py_ssize_t mx1 = <Py_ssize_t>fmin(<double>nx_data,
+                                           floor(x0 + hx) + 1.0)
+    cdef Py_ssize_t my0 = <Py_ssize_t>fmax(0.0, ceil(y0 - hy))
+    cdef Py_ssize_t my1 = <Py_ssize_t>fmin(<double>ny_data,
+                                           floor(y0 + hy) + 1.0)
     # The mirror center truncates (x0 + 0.5) toward zero, as in
     # _centroid_win_source
     cdef Py_ssize_t ccx = <Py_ssize_t>(x0 + 0.5)
@@ -619,7 +633,7 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
             if (seg_method != 0
                     and not _seg_pixel_contributes(
                         segm, mask, nx_data, seg_method, label,
-                        ix, iy, ix0, ix1, iy0, iy1, ccx, ccy,
+                        ix, iy, mx0, mx1, my0, my1, ccx, ccy,
                         &six, &siy)):
                 continue
             ddx = ix - x0
@@ -1172,7 +1186,8 @@ def batch_adaptive_masked_fraction(const real_t[:, ::1] data, *,
     image, those that are nonzero in ``mask``, and the neighbor-source
     pixels that ``seg_method`` excludes. With the symmetric
     ``'correct'`` method, a neighbor pixel replaced by its mirrored
-    value is usable.
+    value is usable. Its mirror pixel may lie outside the ellipse, as
+    in the fit and the flux.
 
     Parameters
     ----------
