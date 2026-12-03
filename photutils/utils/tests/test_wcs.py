@@ -8,7 +8,9 @@ import warnings
 import astropy.units as u
 import numpy as np
 import pytest
+from astropy.table import Column, MaskedColumn
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_area
 from numpy.testing import assert_allclose, assert_equal
@@ -557,25 +559,65 @@ class TestPixelToSkyErrors:
         with pytest.raises(ValueError, match=f'{name} must be in units of'):
             pixel_to_sky_errors(simple_wcs, **values)
 
-    def test_masked_input(self, simple_wcs):
+    def test_column_input(self, rotated_wcs):
+        """
+        Test that table columns are accepted and that a column unit is
+        checked like the unit of a Quantity.
+        """
+        x = np.array([2.0, 10.0, 17.3])
+        y = np.array([15.5, 10.0, 4.0])
+        x_err = np.array([0.1, 0.2, 0.3])
+        expected = pixel_to_sky_errors(rotated_wcs, x, y, x_err, 0.2)
+        result = pixel_to_sky_errors(rotated_wcs, Column(x), Column(y),
+                                     Column(x_err, unit='pix'), 0.2)
+        assert_equal(result[0], expected[0])
+        assert_equal(result[1], expected[1])
+
+        with pytest.raises(ValueError, match='x_err must be in units of'):
+            pixel_to_sky_errors(rotated_wcs, x, y,
+                                Column(x_err, unit='arcsec'), 0.2)
+
+    @pytest.mark.parametrize(('masked_cls', 'unit'), [
+        (np.ma.array, None), (Masked, None), (Masked, u.pix)])
+    def test_masked_input(self, simple_wcs, masked_cls, unit):
         """
         Test that masked positions and errors give NaN errors, even
         where the masked value is invalid.
+
+        A `~numpy.ma.MaskedArray` cannot carry a unit, so only the
+        `~astropy.utils.masked.Masked` input is tested as a Quantity.
         """
-        x = np.ma.array([10.0, 10.0, 10.0, 10.0],
-                        mask=[False, True, False, False])
+        x = masked_cls(np.array([10.0, 10.0, 10.0, 10.0]),
+                       mask=[False, True, False, False])
         y = np.full(4, 10.0)
-        x_err = np.ma.array([0.1, 0.1, -1.0, 0.1],
-                            mask=[False, False, True, False])
-        xy_cov = np.ma.array([0.0, 0.0, 0.0, 1.0],
-                             mask=[False, False, False, True])
+        x_err = masked_cls(np.array([0.1, 0.1, -1.0, 0.1]),
+                           mask=[False, False, True, False])
+        xy_cov = masked_cls(np.array([0.0, 0.0, 0.0, 1.0]),
+                            mask=[False, False, False, True])
+        if unit is not None:
+            x = x * unit
+            x_err = x_err * unit
+            xy_cov = xy_cov * unit**2
         east_err, north_err = pixel_to_sky_errors(simple_wcs, x, y, x_err,
                                                   0.1, xy_cov=xy_cov)
         for err in (east_err, north_err):
-            assert not isinstance(err.value, np.ma.MaskedArray)
+            assert not isinstance(err.value, (np.ma.MaskedArray, Masked))
             assert_allclose(err.value[0], 0.1 * WCS_CDELT_ARCSEC,
                             rtol=1e-6)
             assert np.all(np.isnan(err[1:]))
+
+    def test_masked_column_input(self, simple_wcs):
+        """
+        Test that the masked values of a masked table column give NaN
+        errors.
+        """
+        x_err = MaskedColumn([0.1, -1.0], mask=[False, True], unit='pix')
+        east_err, north_err = pixel_to_sky_errors(
+            simple_wcs, [10.0, 10.0], [10.0, 10.0], x_err, 0.1)
+        for err in (east_err, north_err):
+            assert_allclose(err.value[0], 0.1 * WCS_CDELT_ARCSEC,
+                            rtol=1e-6)
+            assert np.isnan(err[1])
 
     @pytest.mark.parametrize('bad', [np.nan, np.inf, -np.inf])
     def test_nonfinite_input(self, simple_wcs, bad):

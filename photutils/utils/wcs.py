@@ -9,6 +9,7 @@ import warnings
 import astropy.units as u
 import numpy as np
 from astropy.utils.exceptions import AstropyUserWarning
+from astropy.utils.masked import Masked
 
 from photutils.utils._moments import (is_invalid_xy_covariance,
                                       pixel_to_sky_covariance)
@@ -281,18 +282,30 @@ def _as_pixel_array(value, name, unit):
     """
     Return an input as a float array in pixel units.
 
-    A `~astropy.units.Quantity` is converted to ``unit``. The masked
-    values of a masked array are replaced with NaN.
+    An input with units (e.g., a `~astropy.units.Quantity` or a table
+    column) is converted to ``unit``. The masked values of a
+    `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked` input
+    are replaced with NaN.
     """
+    value_unit = getattr(value, 'unit', None)
     if isinstance(value, u.Quantity):
+        value = value.value
+
+    if isinstance(value, Masked):
+        array = np.where(value.mask, np.nan,
+                         np.asarray(value.unmasked, dtype=float))
+    elif np.ma.isMaskedArray(value):
+        array = value.astype(float).filled(np.nan)
+    else:
+        array = np.asarray(value, dtype=float)
+
+    if value_unit is not None:
         try:
-            value = value.to_value(unit)
+            array = array * u.Unit(value_unit).to(unit)
         except u.UnitConversionError:
             msg = f'{name} must be in units of {unit}'
             raise ValueError(msg) from None
-    if np.ma.isMaskedArray(value):
-        return value.astype(float).filled(np.nan)
-    return np.asarray(value, dtype=float)
+    return array
 
 
 def pixel_to_sky_errors(wcs, x, y, x_err, y_err, *, xy_cov=0.0):
@@ -324,20 +337,21 @@ def pixel_to_sky_errors(wcs, x, y, x_err, y_err, *, xy_cov=0.0):
         `astropy.wcs.WCS`, `gwcs.wcs.WCS`).
 
     x, y : float, array_like, or `~astropy.units.Quantity`
-        The pixel coordinates. Both must have the same shape. A
-        `~astropy.units.Quantity` must be in pixel units.
+        The pixel coordinates. Both must have the same shape. An input
+        with units (e.g., a `~astropy.units.Quantity` or a table column)
+        must be in pixel units.
 
     x_err, y_err : float, array_like, or `~astropy.units.Quantity`
         The nonnegative 1-sigma errors of the ``x`` and ``y`` pixel
         coordinates. They must be broadcastable to the shape of ``x``
-        and ``y``. A `~astropy.units.Quantity` must be in pixel units.
+        and ``y``. An input with units must be in pixel units.
 
     xy_cov : float, array_like, or `~astropy.units.Quantity`, optional
         The covariance of the ``x`` and ``y`` pixel coordinates in
         pixel\\ :sup:`2`. It must be broadcastable to the shape of ``x``
         and ``y`` and must not exceed ``x_err * y_err`` in absolute
-        value. A `~astropy.units.Quantity` must be in pixel\\ :sup:`2`
-        units. The default of zero treats the ``x`` and ``y`` errors as
+        value. An input with units must be in pixel\\ :sup:`2` units.
+        The default of zero treats the ``x`` and ``y`` errors as
         independent.
 
     Returns
@@ -358,8 +372,8 @@ def pixel_to_sky_errors(wcs, x, y, x_err, y_err, *, xy_cov=0.0):
     ------
     ValueError
         If ``x_err`` or ``y_err`` is negative, if the absolute value
-        of ``xy_cov`` exceeds ``x_err * y_err``, or if a
-        `~astropy.units.Quantity` input is not in pixel units.
+        of ``xy_cov`` exceeds ``x_err * y_err``, or if an input with
+        units is not in pixel units.
 
     See Also
     --------
