@@ -308,10 +308,6 @@ surface brightness of each source is::
     >>> surface_brightness = cat.segment_flux / cat.segment_flux_area
 
 
-Dependency Version Updates
-==========================
-
-
 Sky Position Errors from a WCS
 ==============================
 
@@ -362,6 +358,10 @@ ignored::
     >>> phot = psfphot(data, error=error, wcs=wcs)
     >>> phot.colnames[-4:]
     ['xy_cov', 'sky_centroid', 'sky_centroid_ra_err', 'sky_centroid_dec_err']
+
+
+Dependency Version Updates
+==========================
 
 
 .. _whatsnew-3.2-api-changes:
