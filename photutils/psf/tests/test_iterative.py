@@ -1039,12 +1039,15 @@ def test_masked_array(test_data, mode):
     assert_allclose(phot1['flux_fit'], phot0['flux_fit'])
 
 
-@pytest.mark.parametrize('mode', ['new', 'all'])
-def test_xy_cov(mode):
+@pytest.fixture(name='rotated_psf_data')
+def fixture_rotated_psf_data():
     """
-    Test that the ``xy_cov`` column holds the x-y position covariance
-    of each source from the ``fit_info`` of the iteration in which it
-    was last fit.
+    Create an image of three sources with an elliptical PSF rotated
+    with respect to the pixel axes, for which the fit x and y positions
+    are correlated.
+
+    The initial parameters hold only the first two sources. The third
+    source is left for the finder of the second iteration.
     """
     psf_model = GaussianPRF(flux=1, x_fwhm=2.0, y_fwhm=4.0, theta=30.0)
     sources = QTable()
@@ -1060,6 +1063,17 @@ def test_xy_cov(mode):
     init_params = QTable()
     init_params['x'] = [30.0, 70.0]
     init_params['y'] = [30.0, 70.0]
+    return psf_model, data, error, init_params
+
+
+@pytest.mark.parametrize('mode', ['new', 'all'])
+def test_xy_cov(rotated_psf_data, mode):
+    """
+    Test that the ``xy_cov`` column holds the x-y position covariance
+    of each source from the ``fit_info`` of the iteration in which it
+    was last fit.
+    """
+    psf_model, data, error, init_params = rotated_psf_data
     psfphot = IterativePSFPhotometry(
         psf_model, (7, 7), finder=make_one_shot_finder(50.0, 50.0),
         grouper=SourceGrouper(min_separation=5), aperture_radius=4,
@@ -1086,26 +1100,14 @@ def test_xy_cov(mode):
 
 
 @pytest.mark.parametrize('mode', ['new', 'all'])
-def test_wcs(mode):
+def test_wcs(rotated_psf_data, mode):
     """
     Test that the sky position columns are added to the results of
     every iteration when a WCS is input.
     """
-    psf_model = GaussianPRF(flux=1, x_fwhm=2.0, y_fwhm=4.0, theta=30.0)
-    sources = QTable()
-    sources['x_0'] = [30.0, 70.0, 50.0]
-    sources['y_0'] = [30.0, 70.0, 50.0]
-    sources['flux'] = [500.0, 300.0, 400.0]
-    data = make_model_image((101, 101), psf_model, sources,
-                            model_shape=(15, 15))
-    sigma = 0.5
-    data += make_noise_image(data.shape, mean=0, stddev=sigma, seed=0)
-    error = np.full(data.shape, sigma)
+    psf_model, data, error, init_params = rotated_psf_data
     wcs = make_wcs(data.shape)
 
-    init_params = QTable()
-    init_params['x'] = [30.0, 70.0]
-    init_params['y'] = [30.0, 70.0]
     kwargs = {'grouper': SourceGrouper(min_separation=5),
               'aperture_radius': 4, 'mode': mode, 'maxiters': 3,
               'sub_shape': (15, 15)}
