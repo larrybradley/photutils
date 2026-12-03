@@ -589,6 +589,22 @@ cdef inline bint _ellipse_row_span(const _EllipseWindow *win, double ddy,
     return fxa[0] <= fxb[0]
 
 
+cdef inline Py_ssize_t _adaptive_mirror_center(double center,
+                                               Py_ssize_t n) noexcept nogil:
+    """
+    Round a starting center of the fit to the pixel that the symmetric
+    ``'correct'`` method mirrors the neighbor-source pixels across.
+
+    The center is clipped to ``[-1, n]``, where ``n`` is the image
+    size along the axis, so that the cast is always in range. No pixel
+    has a mirror pixel on the image for a center outside this range,
+    so the clipping does not change which pixels are replaced. The
+    value ``center + 0.5`` is truncated toward zero, as in
+    ``_centroid_win_source``.
+    """
+    return <Py_ssize_t>(fmax(-1.0, fmin(<double>n, center)) + 0.5)
+
+
 cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
                                      const real_t *error,
                                      const unsigned char *mask,
@@ -599,6 +615,7 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
                                      double local_bkg, double x0,
                                      double y0, double mxx, double mxy,
                                      double myy, double rho2_max,
+                                     Py_ssize_t ccx, Py_ssize_t ccy,
                                      double *sums, double *var_sum,
                                      bint *clipped) noexcept nogil:
     """
@@ -613,11 +630,17 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     neighbor-source pixels are excluded or mirror-corrected per
     ``seg_method``. Each pixel value has ``local_bkg`` subtracted.
 
-    The mirror pixel of a neighbor-source pixel may lie anywhere in the
-    bounding box of the fit window (``rho**2 <= _ADAPTIVE_RHO2_MAX``),
-    clipped to the image, whatever ``rho2_max`` is. A smaller window
-    therefore visits a subset of the pixels of the fit, with the same
-    outcome for each pixel.
+    A neighbor-source pixel is mirrored across the pixel ``(ccx,
+    ccy)``, which is the rounded starting center of the fit (see
+    `_adaptive_mirror_center`) and not the current center ``mu``. A
+    mirror center that followed ``mu`` would move by a whole pixel
+    whenever ``mu`` crossed a half-pixel boundary. The sums would then
+    jump, and a fit whose solution lies near such a boundary would
+    oscillate across it without converging. The mirror pixel may lie
+    anywhere in the bounding box of the fit window (``rho**2 <=
+    _ADAPTIVE_RHO2_MAX``), clipped to the image, whatever ``rho2_max``
+    is. A smaller window therefore visits a subset of the pixels of
+    the fit, with the same outcome for each pixel.
 
     Writes ``(A, Bx, By, Cxx, Cxy, Cyy, rho4w)`` into ``sums``. These
     are the sums of ``W * I`` times ``1``, ``dx``, ``dy``, ``dx * dx``,
@@ -682,10 +705,6 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     cdef Py_ssize_t my0 = <Py_ssize_t>fmax(0.0, ceil(y0 - hy))
     cdef Py_ssize_t my1 = <Py_ssize_t>fmin(<double>ny_data,
                                            floor(y0 + hy) + 1.0)
-    # The mirror center truncates (x0 + 0.5) toward zero, as in
-    # _centroid_win_source
-    cdef Py_ssize_t ccx = <Py_ssize_t>(x0 + 0.5)
-    cdef Py_ssize_t ccy = <Py_ssize_t>(y0 + 0.5)
 
     cdef Py_ssize_t n_pixels = 0
     cdef Py_ssize_t ix, iy, six, siy
@@ -806,7 +825,9 @@ cdef int _adaptive_moments_source(const real_t *data,
 
     The iteration follows GalSim's ``find_ellipmom_2`` step for step,
     starting from the center ``(xcen0, ycen0)`` and the circular
-    covariance ``sigma0**2``. Writes the 6 output columns ``(x, y, mxx,
+    covariance ``sigma0**2``. The symmetric ``'correct'`` method
+    mirrors the neighbor-source pixels across the rounded starting
+    center in every iteration. Writes the 6 output columns ``(x, y, mxx,
     myy, mxy, rho4)`` into ``out`` and the number of iterations
     completed into ``n_iter_out``. The columns are NaN unless the
     status is 0 (converged) or 7 (converged with a window that extends
@@ -831,6 +852,10 @@ cdef int _adaptive_moments_source(const real_t *data,
     cdef bint clipped = False
     cdef int n_iter = 0
     cdef int status
+    # The mirror center of the 'correct' method stays at the starting
+    # center for the whole fit (see _adaptive_accumulate)
+    cdef Py_ssize_t ccx = _adaptive_mirror_center(xcen0, nx_data)
+    cdef Py_ssize_t ccy = _adaptive_mirror_center(ycen0, ny_data)
 
     while True:
         # Steps 1 and 2. GalSim's find_ellipmom_1 rejects a covariance
@@ -841,8 +866,8 @@ cdef int _adaptive_moments_source(const real_t *data,
             break
         n_pixels = _adaptive_accumulate(
             data, NULL, mask, segm, nx_data, ny_data, label, seg_method,
-            local_bkg, x, y, mxx, mxy, myy, _ADAPTIVE_RHO2_MAX, sums,
-            NULL, &clipped)
+            local_bkg, x, y, mxx, mxy, myy, _ADAPTIVE_RHO2_MAX, ccx, ccy,
+            sums, NULL, &clipped)
 
         # Step 3. The negated test is also true for a NaN amplitude.
         amp = sums[0]
@@ -986,7 +1011,8 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
     xcen0, ycen0 : 1D ndarray of float64 (C-contiguous)
         The starting centers for each source, with shape
         ``(n_sources,)``. A source with a nonfinite starting center is
-        skipped.
+        skipped. The rounded starting center is also the mirror center
+        of ``seg_method`` 4.
 
     sigma0 : 1D ndarray of float64 (C-contiguous)
         The starting circular weight sigma for each source, with shape
@@ -1009,10 +1035,13 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
           (``(seg > 0) & (seg != label)``)
 
         * 4: replaces neighbor-source pixels with the values mirrored
-          across the (rounded) current center (the symmetric
-          ``'correct'`` method). A neighbor pixel whose mirror falls
-          outside the clipped window bounding box, is itself a
-          neighbor, or is masked is excluded instead of replaced.
+          across the (rounded) starting center ``(xcen0, ycen0)`` (the
+          symmetric ``'correct'`` method). The mirror center does not
+          follow the center of the weight, so that the fit cannot
+          oscillate between two mirror centers. A neighbor pixel whose
+          mirror falls outside the clipped window bounding box, is
+          itself a neighbor, or is masked is excluded instead of
+          replaced.
 
     max_iter : int
         The maximum number of iterations.
@@ -1109,6 +1138,8 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
                         const double[::1] mxx,
                         const double[::1] myy,
                         const double[::1] mxy,
+                        const double[::1] xmirror,
+                        const double[::1] ymirror,
                         const double[::1] local_bkg,
                         int seg_method):
     """
@@ -1122,9 +1153,10 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
     best-fit elliptical Gaussian when ``mu`` and ``M`` are the adaptive
     moments of the source (see `batch_adaptive_moments`). The window,
     masking, neighbor handling, and local background subtraction are
-    those of one `batch_adaptive_moments` iteration. The flux error is
-    ``2 * sqrt(sum((W * error)**2))`` over the same pixels, with the
-    weight treated as fixed.
+    those of one `batch_adaptive_moments` iteration when ``xmirror``
+    and ``ymirror`` are the starting centers of the fit. The flux
+    error is ``2 * sqrt(sum((W * error)**2))`` over the same pixels,
+    with the weight treated as fixed.
 
     Parameters
     ----------
@@ -1154,6 +1186,13 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
     mxx, myy, mxy : 1D ndarray of float64 (C-contiguous)
         The weight covariance elements for each source, with shape
         ``(n_sources,)``.
+
+    xmirror, ymirror : 1D ndarray of float64 (C-contiguous)
+        The centers that ``seg_method`` 4 mirrors the neighbor-source
+        pixels across for each source, with shape ``(n_sources,)``.
+        They are rounded to a pixel. Use the starting centers of the
+        fit (``xcen0`` and ``ycen0`` of `batch_adaptive_moments`), so
+        that the same pixels are replaced as in the fit.
 
     local_bkg : 1D ndarray of float64 (C-contiguous)
         The local background for each source, with shape
@@ -1190,6 +1229,8 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
     _check_length(mxx.shape[0], n_src, 'mxx')
     _check_length(myy.shape[0], n_src, 'myy')
     _check_length(mxy.shape[0], n_src, 'mxy')
+    _check_length(xmirror.shape[0], n_src, 'xmirror')
+    _check_length(ymirror.shape[0], n_src, 'ymirror')
     _check_length(local_bkg.shape[0], n_src, 'local_bkg')
     _check_shape(mask.shape[0], mask.shape[1], ny_data, nx_data,
                  'mask', 'data')
@@ -1215,12 +1256,15 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
             flux[i, 1] = NAN
             if not (isfinite(xcen[i]) and isfinite(ycen[i])
                     and isfinite(mxx[i]) and isfinite(myy[i])
-                    and isfinite(mxy[i]) and isfinite(local_bkg[i])):
+                    and isfinite(mxy[i]) and isfinite(xmirror[i])
+                    and isfinite(ymirror[i]) and isfinite(local_bkg[i])):
                 continue
             n_pixels = _adaptive_accumulate(
                 &data[0, 0], err_ptr, &mask[0, 0], &segm[0, 0], nx_data,
                 ny_data, labels[i], seg_method, local_bkg[i], xcen[i],
-                ycen[i], mxx[i], mxy[i], myy[i], _ADAPTIVE_RHO2_MAX, sums,
+                ycen[i], mxx[i], mxy[i], myy[i], _ADAPTIVE_RHO2_MAX,
+                _adaptive_mirror_center(xmirror[i], nx_data),
+                _adaptive_mirror_center(ymirror[i], ny_data), sums,
                 &var_sum, NULL)
             # A flux summed over no pixels is undefined, not zero
             if n_pixels == 0:
@@ -1239,6 +1283,8 @@ def batch_adaptive_masked_fraction(const real_t[:, ::1] data, *,
                                    const double[::1] mxx,
                                    const double[::1] myy,
                                    const double[::1] mxy,
+                                   const double[::1] xmirror,
+                                   const double[::1] ymirror,
                                    int seg_method):
     """
     Compute the fraction of unusable pixels within the 3-sigma ellipse
@@ -1280,6 +1326,13 @@ def batch_adaptive_masked_fraction(const real_t[:, ::1] data, *,
         The covariance elements for each source, with shape
         ``(n_sources,)``.
 
+    xmirror, ymirror : 1D ndarray of float64 (C-contiguous)
+        The centers that ``seg_method`` 4 mirrors the neighbor-source
+        pixels across for each source, with shape ``(n_sources,)``.
+        They are rounded to a pixel. Use the starting centers of the
+        fit (``xcen0`` and ``ycen0`` of `batch_adaptive_moments`), so
+        that the same pixels are replaced as in the fit.
+
     seg_method : int
         The segmentation masking method (see
         `batch_adaptive_moments`).
@@ -1307,6 +1360,8 @@ def batch_adaptive_masked_fraction(const real_t[:, ::1] data, *,
     _check_length(mxx.shape[0], n_src, 'mxx')
     _check_length(myy.shape[0], n_src, 'myy')
     _check_length(mxy.shape[0], n_src, 'mxy')
+    _check_length(xmirror.shape[0], n_src, 'xmirror')
+    _check_length(ymirror.shape[0], n_src, 'ymirror')
     _check_shape(mask.shape[0], mask.shape[1], ny_data, nx_data,
                  'mask', 'data')
     _check_shape(segm.shape[0], segm.shape[1], ny_data, nx_data,
@@ -1324,20 +1379,21 @@ def batch_adaptive_masked_fraction(const real_t[:, ::1] data, *,
             fraction[i] = NAN
             if not (isfinite(xcen[i]) and isfinite(ycen[i])
                     and isfinite(mxx[i]) and isfinite(myy[i])
-                    and isfinite(mxy[i])):
+                    and isfinite(mxy[i]) and isfinite(xmirror[i])
+                    and isfinite(ymirror[i])):
                 continue
             n_total = _ellipse_pixel_count(xcen[i], ycen[i], mxx[i],
                                            mxy[i], myy[i],
                                            _ADAPTIVE_MASKED_RHO2)
             if n_total <= 0.0:
                 continue
-            n_used = _adaptive_accumulate(&data[0, 0], NULL, &mask[0, 0],
-                                          &segm[0, 0], nx_data, ny_data,
-                                          labels[i], seg_method, 0.0,
-                                          xcen[i], ycen[i], mxx[i],
-                                          mxy[i], myy[i],
-                                          _ADAPTIVE_MASKED_RHO2, sums,
-                                          NULL, NULL)
+            n_used = _adaptive_accumulate(
+                &data[0, 0], NULL, &mask[0, 0], &segm[0, 0], nx_data,
+                ny_data, labels[i], seg_method, 0.0, xcen[i], ycen[i],
+                mxx[i], mxy[i], myy[i], _ADAPTIVE_MASKED_RHO2,
+                _adaptive_mirror_center(xmirror[i], nx_data),
+                _adaptive_mirror_center(ymirror[i], ny_data), sums, NULL,
+                NULL)
             fraction[i] = 1.0 - n_used / n_total
     return fraction_arr
 

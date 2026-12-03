@@ -132,26 +132,32 @@ def _fit(data, *, segm=None, mask=None, labels=(1,), xcen0, ycen0,
         max_iter=max_iter))
 
 
-def _flux_and_err(data, row, *, error=None, mask=None, local_bkg=0.0,
-                  seg_method=0):
+def _flux_and_err(data, row, *, error=None, mask=None, segm=None,
+                  mirror=None, local_bkg=0.0, seg_method=0):
     """
     Run batch_adaptive_flux for one source with the (x, y, mxx, myy,
     mxy) of a fit row and return the ``(flux, flux_err)`` row.
+
+    The mirror center is the fit center unless ``mirror`` is input.
     """
     data = np.ascontiguousarray(data)
     if mask is None:
         mask = np.zeros(data.shape, dtype=np.uint8)
+    if segm is None:
+        segm = np.ones(data.shape, dtype=np.intp)
+    if mirror is None:
+        mirror = row[:2]
 
     def one(value):
         return np.array([value], dtype=float)
 
     return batch_adaptive_flux(
         data, error=error, mask=mask,
-        segm=np.ones(data.shape, dtype=np.intp),
+        segm=np.ascontiguousarray(segm, dtype=np.intp),
         labels=np.array([1], dtype=np.intp), xcen=one(row[0]),
         ycen=one(row[1]), mxx=one(row[2]), myy=one(row[3]),
-        mxy=one(row[4]), local_bkg=one(local_bkg),
-        seg_method=seg_method)[0]
+        mxy=one(row[4]), xmirror=one(mirror[0]), ymirror=one(mirror[1]),
+        local_bkg=one(local_bkg), seg_method=seg_method)[0]
 
 
 def _flux(data, row, **kwargs):
@@ -389,6 +395,97 @@ def test_edge_source_neighbor_boundary():
     assert not np.allclose(row0[:6], row4[:6], rtol=1e-6, equal_nan=True)
 
 
+def _opposite_neighbors_scene():
+    """
+    Make a source with a neighbor on each side, whose segments start
+    about 2.7 pixels from its center.
+
+    A neighbor pixel is then replaced by a pixel of the source, or it
+    is excluded because its mirror pixel belongs to the other
+    neighbor. The pixels that are excluded depend on the mirror
+    center. The source is centered 0.01 pixels below a pixel edge
+    in ``y``.
+
+    Returns the data, the segmentation array, and the ``(x, y)`` center
+    and sigma of the source.
+    """
+    shape = (41, 41)
+    xcen, ycen, sigma = 20.0, 20.49, 1.5
+    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
+    data = _gaussian_image(shape, xcen, ycen, np.eye(2) * sigma**2, 1000.0)
+    segm = np.ones(shape, dtype=np.intp)
+    neighbors = ((2, 6.0, 190.0, 2.7), (3, 5.5, 10.0, 2.75))
+    for label, distance, angle, boundary in neighbors:
+        ux = np.cos(np.deg2rad(angle))
+        uy = np.sin(np.deg2rad(angle))
+        data += _gaussian_image(shape, xcen + distance * ux,
+                                ycen + distance * uy, np.eye(2) * 4.0,
+                                1300.0)
+        segm[(xx - xcen) * ux + (yy - ycen) * uy > boundary] = label
+    return data, segm, (xcen, ycen), sigma
+
+
+def test_correct_method_mirror_center():
+    """
+    Test that the ``'correct'`` method mirrors the neighbor pixels
+    across the starting center and not across the moving center of the
+    weight.
+
+    For this source, the fit with the mirror row at ``y=20`` settles
+    above ``y=20.5``, and the fit with the mirror row at ``y=21``
+    settles below it. A mirror center that followed the center of the
+    weight would therefore switch between the two rows without
+    converging, for any number of iterations. With the mirror center
+    held at the starting center, the fit converges.
+    """
+    data, segm, (xcen, ycen), sigma = _opposite_neighbors_scene()
+    kwargs = {'segm': segm, 'sigma0': sigma}
+    row = _fit(data, xcen0=xcen, ycen0=ycen, seg_method=4, **kwargs)[0]
+    assert row[6] == 0
+    assert row[7] < 50
+    assert row[1] > 20.5
+
+    # The fit depends on the mirror center, so starting in the next
+    # pixel row gives a different fit, which settles below y=20.5
+    row_up = _fit(data, xcen0=xcen, ycen0=ycen + 0.02, seg_method=4,
+                  **kwargs)[0]
+    assert row_up[6] == 0
+    assert row_up[1] < 20.5
+    assert abs(row_up[1] - row[1]) > 0.005
+
+    # The 'mask' method has no mirror center, so the two starting
+    # centers give the same fit
+    rows = [_fit(data, xcen0=xcen, ycen0=ycen + dy, seg_method=1,
+                 **kwargs)[0] for dy in (0.0, 0.02)]
+    assert rows[0][6] == 0
+    assert_allclose(rows[1][:6], rows[0][:6], rtol=1e-5)
+
+
+def test_forced_mirror_center():
+    """
+    Test that the forced flux and the masked fraction use the input
+    mirror center with the ``'correct'`` method, and only with it.
+    """
+    data, segm, (xcen, ycen), sigma = _opposite_neighbors_scene()
+    row = _fit(data, segm=segm, xcen0=xcen, ycen0=ycen, sigma0=sigma,
+               seg_method=4)[0]
+    assert row[6] == 0
+    mirrors = ((xcen, ycen), (xcen + 2.0, ycen))
+    for seg_method in (0, 1, 4):
+        fluxes = [_flux(data, row, segm=segm, mirror=mirror,
+                        seg_method=seg_method) for mirror in mirrors]
+        fractions = [_masked_fraction(data, row, segm=segm, mirror=mirror,
+                                      seg_method=seg_method)
+                     for mirror in mirrors]
+        assert np.all(np.isfinite(fluxes))
+        if seg_method == 4:
+            assert fluxes[0] != fluxes[1]
+            assert fractions[0] != fractions[1]
+        else:
+            assert fluxes[0] == fluxes[1]
+            assert fractions[0] == fractions[1]
+
+
 def test_local_bkg_nan():
     data = _make_reference_image('gauss')
     row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0,
@@ -456,8 +553,9 @@ def _call_flux(inp, fit, *, seg_method=4):
         ycen=np.ascontiguousarray(fit[:, 1]),
         mxx=np.ascontiguousarray(fit[:, 2]),
         myy=np.ascontiguousarray(fit[:, 3]),
-        mxy=np.ascontiguousarray(fit[:, 4]),
-        local_bkg=inp['local_bkg'], seg_method=seg_method)
+        mxy=np.ascontiguousarray(fit[:, 4]), xmirror=inp['xcen0'],
+        ymirror=inp['ycen0'], local_bkg=inp['local_bkg'],
+        seg_method=seg_method)
 
 
 def test_thread_safety(scene):
@@ -510,11 +608,12 @@ def test_shape_guard(scene, name):
 
 
 @pytest.mark.parametrize('name', ['xcen', 'ycen', 'mxx', 'myy', 'mxy',
-                                  'local_bkg'])
+                                  'xmirror', 'ymirror', 'local_bkg'])
 def test_flux_length_guard(name):
     data = _make_reference_image('gauss')
-    kwargs = {key: np.array([1.0]) for key in ('xcen', 'ycen', 'mxx',
-                                               'myy', 'mxy', 'local_bkg')}
+    kwargs = {key: np.array([1.0])
+              for key in ('xcen', 'ycen', 'mxx', 'myy', 'mxy', 'xmirror',
+                          'ymirror', 'local_bkg')}
     kwargs[name] = np.array([1.0, 2.0])
     match = f'{name} must have the same length as labels'
     with pytest.raises(ValueError, match=match):
@@ -541,6 +640,8 @@ def test_forced_flux_negative():
 def test_forced_flux_nan():
     data = _make_reference_image('gauss')
     row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0].copy()
+    assert np.isnan(_flux(data, row, mirror=(np.nan, 32.0)))
+    assert np.isnan(_flux(data, row, mirror=(32.0, np.inf)))
     row[2] = np.nan
     assert np.isnan(_flux(data, row))
 
@@ -656,16 +757,20 @@ def test_batch_scene(scene, method):
 
 
 def _masked_fraction(data, row, *, mask=None, segm=None, labels=(1,),
-                     seg_method=0):
+                     mirror=None, seg_method=0):
     """
     Run batch_adaptive_masked_fraction for one source with the (x, y,
     mxx, myy, mxy) of a fit row and return the scalar fraction.
+
+    The mirror center is the fit center unless ``mirror`` is input.
     """
     data = np.ascontiguousarray(data)
     if segm is None:
         segm = np.ones(data.shape, dtype=np.intp)
     if mask is None:
         mask = np.zeros(data.shape, dtype=np.uint8)
+    if mirror is None:
+        mirror = row[:2]
 
     def one(value):
         return np.array([value], dtype=float)
@@ -675,7 +780,8 @@ def _masked_fraction(data, row, *, mask=None, segm=None, labels=(1,),
         segm=np.ascontiguousarray(segm, dtype=np.intp),
         labels=np.array(labels, dtype=np.intp), xcen=one(row[0]),
         ycen=one(row[1]), mxx=one(row[2]), myy=one(row[3]),
-        mxy=one(row[4]), seg_method=seg_method)[0]
+        mxy=one(row[4]), xmirror=one(mirror[0]), ymirror=one(mirror[1]),
+        seg_method=seg_method)[0]
 
 
 def _reference_masked_fraction(shape, row, bad):
@@ -759,15 +865,16 @@ def test_masked_fraction_correct_method():
     assert corrected == 0.0
 
 
-def _unmirrored_neighbors(row, mask, segm, label=1):
+def _unmirrored_neighbors(row, mask, segm, *, mirror=None, label=1):
     """
     Find the neighbor pixels that the ``'correct'`` method cannot
     replace for a fit row, by brute force.
 
     A neighbor pixel is replaced by the pixel mirrored across the
-    rounded fit center. The mirror pixel must lie in the bounding box
-    of the fit window, clipped to the image, and must be neither masked
-    nor a neighbor pixel.
+    rounded mirror center, which is the fit center unless ``mirror``
+    is input. The mirror pixel must lie in the bounding box of the fit
+    window, clipped to the image, and must be neither masked nor a
+    neighbor pixel.
     """
     x, y, mxx, myy = row[:4]
     ny, nx = segm.shape
@@ -778,8 +885,10 @@ def _unmirrored_neighbors(row, mask, segm, label=1):
     ix1 = min(nx, int(np.floor(x + hx)) + 1)
     iy0 = max(0, int(np.ceil(y - hy)))
     iy1 = min(ny, int(np.floor(y + hy)) + 1)
-    ccx = int(x + 0.5)
-    ccy = int(y + 0.5)
+    if mirror is None:
+        mirror = (x, y)
+    ccx = int(mirror[0] + 0.5)
+    ccy = int(mirror[1] + 0.5)
 
     neighbor = (segm != 0) & (segm != label)
     bad = np.zeros(segm.shape, dtype=bool)
@@ -792,7 +901,8 @@ def _unmirrored_neighbors(row, mask, segm, label=1):
 
 
 @pytest.mark.parametrize('case', ['rim_pixel', 'masked_mirror',
-                                  'neighbor_mirror', 'edge_mirror'])
+                                  'neighbor_mirror', 'edge_mirror',
+                                  'offset_mirror'])
 def test_masked_fraction_correct_matches_reference(case):
     """
     Test the masked fraction with the ``'correct'`` method against a
@@ -802,9 +912,12 @@ def test_masked_fraction_correct_matches_reference(case):
     pixels that the fit and the flux do not replace. This includes a
     neighbor pixel on the rim of the ellipse, whose mirror pixel lies
     outside the bounding box of the ellipse but inside the fit window.
+    In the ``offset_mirror`` case, the mirror center is 3 pixels from
+    the center of the ellipse.
     """
     shape = (81, 81)
     row = [30.4, 40.0, 9.0, 9.0, 0.0]
+    mirror = None
     mask = np.zeros(shape, dtype=bool)
     segm = np.ones(shape, dtype=np.intp)
     if case == 'rim_pixel':
@@ -818,10 +931,15 @@ def test_masked_fraction_correct_matches_reference(case):
     elif case == 'edge_mirror':
         row[0] = 3.3
         segm[:, 5:] = 2
+    elif case == 'offset_mirror':
+        mirror = (33.4, 38.0)
+        segm[44:, :] = 2
+        segm[20:33, :] = 3
 
     fraction = _masked_fraction(np.ones(shape), row, mask=mask, segm=segm,
+                                mirror=mirror,
                                 seg_method=SEG_METHOD_CODES['correct'])
-    bad = mask | _unmirrored_neighbors(row, mask, segm)
+    bad = mask | _unmirrored_neighbors(row, mask, segm, mirror=mirror)
     expected = _reference_masked_fraction(shape, row, bad)
     assert_allclose(fraction, expected, rtol=0, atol=1e-12)
     if case == 'rim_pixel':
@@ -832,17 +950,23 @@ def test_masked_fraction_correct_matches_reference(case):
 
 def test_masked_fraction_nonfinite():
     data = _make_reference_image('gauss')
+    row = [31.7, 32.4, 9.0, 5.0, 0.0]
+    assert np.isfinite(_masked_fraction(data, row))
+    assert np.isnan(_masked_fraction(data, row, mirror=(np.nan, 32.0)))
+    assert np.isnan(_masked_fraction(data, row, mirror=(32.0, np.inf)))
     row = [31.7, 32.4, np.nan, 5.0, 0.0]
     assert np.isnan(_masked_fraction(data, row))
     row = [31.7, 32.4, 1.0, 1.0, 2.0]  # not positive definite
     assert np.isnan(_masked_fraction(data, row))
 
 
-@pytest.mark.parametrize('name', ['xcen', 'ycen', 'mxx', 'myy', 'mxy'])
+@pytest.mark.parametrize('name', ['xcen', 'ycen', 'mxx', 'myy', 'mxy',
+                                  'xmirror', 'ymirror'])
 def test_masked_fraction_length_guard(name):
     data = _make_reference_image('gauss')
-    kwargs = {key: np.array([1.0]) for key in ('xcen', 'ycen', 'mxx',
-                                               'myy', 'mxy')}
+    kwargs = {key: np.array([1.0])
+              for key in ('xcen', 'ycen', 'mxx', 'myy', 'mxy', 'xmirror',
+                          'ymirror')}
     kwargs[name] = np.array([1.0, 2.0])
     match = f'{name} must have the same length as labels'
     with pytest.raises(ValueError, match=match):

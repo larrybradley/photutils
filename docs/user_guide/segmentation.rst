@@ -930,9 +930,11 @@ The ``data`` must be background subtracted. If ``local_bkg_width`` is
 greater than zero, the local background of each source is subtracted
 from every pixel value that is used. Pixels in the ``mask`` do not
 contribute, and neighboring sources are handled with the
-``aperture_mask_method`` keyword. The fit starts at the isophotal
-centroid with a circular weight set by the isophotal axes. Sources that
-cannot be fit are reported in
+``aperture_mask_method`` keyword. With the default ``'correct'``
+method, the pixels of neighboring sources are replaced by the pixels
+mirrored across the isophotal centroid, which stays fixed during the
+fit. The fit starts at the isophotal centroid with a circular weight
+set by the isophotal axes. Sources that cannot be fit are reported in
 `~photutils.segmentation.SourceCatalog.adaptive_status` and have NaN
 adaptive properties. They do not fall back to the isophotal
 values. A status of 0 means the fit converged. The other codes mean

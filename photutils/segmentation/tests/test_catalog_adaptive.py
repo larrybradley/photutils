@@ -90,15 +90,16 @@ def _driver_values(cat):
         ycen=np.ascontiguousarray(fit[:, 1]),
         mxx=np.ascontiguousarray(fit[:, 2]),
         myy=np.ascontiguousarray(fit[:, 3]),
-        mxy=np.ascontiguousarray(fit[:, 4]), local_bkg=local_bkg,
-        seg_method=seg_method)
+        mxy=np.ascontiguousarray(fit[:, 4]), xmirror=x_cen,
+        ymirror=y_cen, local_bkg=local_bkg, seg_method=seg_method)
     masked_fraction = batch_adaptive_masked_fraction(
         arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
         labels=labels, xcen=np.ascontiguousarray(fit[:, 0]),
         ycen=np.ascontiguousarray(fit[:, 1]),
         mxx=np.ascontiguousarray(fit[:, 2]),
         myy=np.ascontiguousarray(fit[:, 3]),
-        mxy=np.ascontiguousarray(fit[:, 4]), seg_method=seg_method)
+        mxy=np.ascontiguousarray(fit[:, 4]), xmirror=x_cen,
+        ymirror=y_cen, seg_method=seg_method)
     mxx, myy, mxy = fit[:, 2], fit[:, 3], fit[:, 4]
     cov = np.empty((len(fit), 2, 2))
     cov[:, 0, 0] = mxx

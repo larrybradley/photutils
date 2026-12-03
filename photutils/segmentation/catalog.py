@@ -3321,9 +3321,13 @@ class SourceCatalog:
         `semimajor_axis` and `semiminor_axis`. It uses the unconvolved
         ``data`` and masks the pixels that are masked or nonfinite. The
         ``aperture_mask_method`` keyword controls the treatment of
-        neighboring sources. The data are assumed to be background
-        subtracted. If a ``detection_catalog`` was input, the fit is
-        that of the detection catalog.
+        neighboring sources. With ``'correct'``, the neighbor pixels
+        are mirrored across the pixel nearest to the isophotal
+        `centroid`. This mirror center stays fixed while the center of
+        the weight function moves, because a mirror center that
+        followed it could keep the fit from converging. The data are
+        assumed to be background subtracted. If a ``detection_catalog``
+        was input, the fit is that of the detection catalog.
 
         The iteration, its step bound of 0.25, its convergence
         threshold of 1e-6, and its limits of 400 iterations, a 15 pixel
@@ -3452,6 +3456,29 @@ class SourceCatalog:
         """
         return self._adaptive_moments_results[:, 5].copy()
 
+    def _adaptive_forced_args(self):
+        """
+        The per-source arguments of the forced adaptive moments kernels
+        (see `_threaded_batch`).
+
+        These are the labels, the center and covariance of the fit,
+        and the center that the ``'correct'`` method mirrors the
+        neighbor pixels across. The mirror center is the starting
+        center of the fit (the isophotal `centroid`), so that the
+        forced measurements replace the same pixels as the fit.
+        """
+        fit = self._adaptive_moments_results
+        return {'labels': self._batch_labels(),
+                'xcen': np.ascontiguousarray(fit[:, 0]),
+                'ycen': np.ascontiguousarray(fit[:, 1]),
+                'mxx': np.ascontiguousarray(fit[:, 2]),
+                'myy': np.ascontiguousarray(fit[:, 3]),
+                'mxy': np.ascontiguousarray(fit[:, 4]),
+                'xmirror': np.ascontiguousarray(
+                    np.atleast_1d(self.x_centroid), dtype=np.float64),
+                'ymirror': np.ascontiguousarray(
+                    np.atleast_1d(self.y_centroid), dtype=np.float64)}
+
     @cached_property
     def _adaptive_flux_results(self):
         """
@@ -3462,16 +3489,10 @@ class SourceCatalog:
         `flux_adaptive_err`. The error column is NaN if ``error`` was
         not input.
         """
-        fit = self._adaptive_moments_results
         arrays = self._get_batch_arrays()
         return self._threaded_batch(
             batch_adaptive_flux,
-            {'labels': self._batch_labels(),
-             'xcen': np.ascontiguousarray(fit[:, 0]),
-             'ycen': np.ascontiguousarray(fit[:, 1]),
-             'mxx': np.ascontiguousarray(fit[:, 2]),
-             'myy': np.ascontiguousarray(fit[:, 3]),
-             'mxy': np.ascontiguousarray(fit[:, 4]),
+            {**self._adaptive_forced_args(),
              'local_bkg': np.ascontiguousarray(self._local_background,
                                                dtype=np.float64)},
             data=arrays['data'], error=arrays['error'],
@@ -3556,16 +3577,9 @@ class SourceCatalog:
         detection catalog for the fit itself. The fraction is NaN where
         the fit failed (see `adaptive_status`).
         """
-        fit = self._adaptive_moments_results
         arrays = self._get_batch_arrays()
         return self._threaded_batch(
-            batch_adaptive_masked_fraction,
-            {'labels': self._batch_labels(),
-             'xcen': np.ascontiguousarray(fit[:, 0]),
-             'ycen': np.ascontiguousarray(fit[:, 1]),
-             'mxx': np.ascontiguousarray(fit[:, 2]),
-             'myy': np.ascontiguousarray(fit[:, 3]),
-             'mxy': np.ascontiguousarray(fit[:, 4])},
+            batch_adaptive_masked_fraction, self._adaptive_forced_args(),
             data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
             seg_method=SEG_METHOD_CODES[self.aperture_mask_method])
 
