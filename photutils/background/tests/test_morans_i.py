@@ -268,6 +268,31 @@ class TestMakeMoransIMap:
         weights = np.ma.MaskedArray(weights, mask=mask)
         assert_equal(make_morans_i_map(noise, weights=weights), expected)
 
+    @pytest.mark.parametrize('ratio', [1.0e-50, 1.0e50])
+    def test_weights_float32_dynamic_range(self, noise, ratio):
+        """
+        Test float32 data with float64 weights whose range is larger
+        than the range of float32 values.
+
+        The weights that are too small or too large for a float32
+        value are limited like any other weights instead of being
+        excluded, and the invalid weights are still excluded.
+        """
+        weights = np.ones(noise.shape)
+        weights[60:140, 60:140] = ratio
+        weights[10, 10] = np.nan
+        weights[20, 20] = np.inf
+        weights[30, 30] = 0.0
+        weights[40, 40] = -1.0
+        expected = make_morans_i_map(noise, weights=weights)
+        assert np.all(np.isfinite(expected[60:140, 60:140]))
+
+        result = make_morans_i_map(noise.astype(np.float32), weights=weights)
+        assert_equal(np.isnan(result), np.isnan(expected))
+        for index in (10, 20, 30, 40):
+            assert np.isnan(result[index, index])
+        assert_allclose(result, expected, atol=1e-4)
+
     def test_weights_scale(self, small):
         """
         Test that the result does not depend on the weight scale and
