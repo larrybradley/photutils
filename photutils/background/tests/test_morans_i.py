@@ -456,6 +456,54 @@ class TestMakeMoransIMap:
                 assert_equal(np.isnan(result), np.isnan(expected))
                 assert_allclose(result, expected, atol=1e-6)
 
+    @pytest.mark.parametrize('n_threads', [1, 3])
+    def test_bands(self, monkeypatch, n_threads):
+        """
+        Test that data and weights that are converted in several
+        bands of rows give the same results as data and weights that
+        are not converted.
+
+        Each band has about 2000 pixels, which is fewer rows than the
+        patch.
+        """
+        data = make_100gaussians_image().astype(np.float32)
+        data[100:103, 200:204] = np.nan
+        rng = np.random.default_rng(9)
+        weights = rng.uniform(0.5, 2.0, data.shape).astype(np.float32)
+        mask = np.zeros(data.shape, dtype=bool)
+        mask[:, 300] = True
+        expected = make_morans_i_map(data, mask=mask, weights=weights)
+        expected_mask = make_morans_i_mask(data, mask=mask, weights=weights)
+
+        monkeypatch.setattr('photutils.background.morans_i._BAND_PIXELS',
+                            2000)
+        inputs = ((data.astype('>f4'), weights),
+                  (np.asfortranarray(data), weights),
+                  (data, weights.astype('>f4')),
+                  (data, weights.astype(float)),
+                  (data.astype('>f4'), weights.astype('>f8')))
+        for band_data, band_weights in inputs:
+            kwargs = {'mask': mask, 'weights': band_weights,
+                      'n_threads': n_threads}
+            result = make_morans_i_map(band_data, **kwargs)
+            assert_equal(np.isnan(result), np.isnan(expected))
+            assert_allclose(result, expected, atol=1e-5)
+            source_mask = make_morans_i_mask(band_data, **kwargs)
+            assert np.mean(source_mask != expected_mask) < 1.0e-4
+
+    def test_bands_unweighted(self, monkeypatch):
+        """
+        Test that integer data that are converted in several bands of
+        rows give the same result as their float64 values.
+        """
+        data = np.round(make_100gaussians_image() * 100).astype(np.int32)
+        expected = make_morans_i_map(data.astype(float))
+        monkeypatch.setattr('photutils.background.morans_i._BAND_PIXELS',
+                            2000)
+        result = make_morans_i_map(data)
+        assert np.all(np.isfinite(result))
+        assert_allclose(result, expected, atol=1e-5)
+
     def test_constant_data(self):
         """
         Test that patches with zero variance are NaN.
