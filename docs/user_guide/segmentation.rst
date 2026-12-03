@@ -849,9 +849,11 @@ the unmasked area in the input ``data``. For
 circular-aperture and Kron photometry, the aperture centers are based on
 the centroids from the detection catalog. For Kron photometry, the Kron
 apertures are based on the shape properties from the detection catalog.
-The ``wcs``, ``aperture_mask_method``, and ``kron_params`` keywords
-are inherited from the ``detection_catalog`` and are therefore ignored
-when ``detection_catalog`` is input. Note that the segmentation image
+The ``wcs``, ``aperture_mask_method``, ``kron_params``,
+``adaptive_max_iter``, ``adaptive_max_shift``, and
+``adaptive_max_moment`` keywords are inherited from the
+``detection_catalog`` and are therefore ignored when
+``detection_catalog`` is input. Note that the segmentation image
 used to create the detection catalog must be the same one input to the
 measurement catalog::
 
@@ -939,21 +941,35 @@ set by the isophotal axes. Sources that cannot be fit are reported in
 `~photutils.segmentation.SourceCatalog.adaptive_status` and have NaN
 adaptive properties. They do not fall back to the isophotal
 values. A status of 0 means the fit converged. The other codes mean
-that the fit did not converge within 400 iterations (1), was skipped
-because the starting centroid was not finite (2), had no usable pixels
-or a nonpositive or nonfinite weighted flux (3), had moments that were
-not positive definite, were singular (the source is too small), or were
-NaN (4), moved the centroid more than 15 pixels (5), or grew a second
-moment above 8000 pixels squared (6). A status of 7 means the fit
-converged, but its weight window extends past the image edge (see
-below). See
+that the fit did not converge within the maximum number of iterations
+(1), was skipped because the starting centroid was not finite (2),
+had no usable pixels or a nonpositive or nonfinite weighted flux (3),
+had moments that were not positive definite, were singular (the source
+is too small), or were NaN (4), moved the centroid more than the
+maximum drift (5), or grew a second moment above the maximum (6). A
+status of 7 means the fit converged, but its weight window extends past
+the image edge (see below). See
 `~photutils.segmentation.SourceCatalog.adaptive_status`
-for details. The status is not part of the ``flags``. The limits
-of 400 iterations, a 15 pixel centroid drift, and a second moment of
-8000 pixels squared are the defaults of GalSim's ``HSMParams`` (Rowe
-et al. 2015, Astronomy and Computing, 10, 121). They are in pixels, so
-the fit of a very large source (with a sigma of tens of pixels or more)
-can fail.
+for details. The status is not part of the ``flags``.
+
+The three limits are set with the ``adaptive_max_iter``,
+``adaptive_max_shift``, and ``adaptive_max_moment`` keywords of
+`~photutils.segmentation.SourceCatalog`. Their defaults of 400
+iterations, a 15 pixel centroid drift along either axis, and a second
+moment of 8000 pixels squared are the defaults of GalSim's
+``HSMParams`` (Rowe et al. 2015, Astronomy and Computing, 10, 121).
+The drift and second moment limits are in pixels, so the default
+values suit sources that are small compared to the image. A source
+whose standard deviation along the x or y axis is larger than about
+89 pixels always exceeds the default second moment limit, and a very
+elongated source can need more than 400 iterations. Increase the
+limits to fit such sources::
+
+    >>> large_cat = SourceCatalog(data, segment_map,
+    ...                           convolved_data=convolved_data,
+    ...                           adaptive_max_iter=1000,
+    ...                           adaptive_max_shift=50.0,
+    ...                           adaptive_max_moment=1.0e5)
 
 The weight window is clipped at the image edge, and masked pixels do
 not contribute. The adaptive moments of sources near the image edge or

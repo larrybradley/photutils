@@ -343,7 +343,10 @@ The fitted Gaussians are also available as
 `~photutils.psf.GaussianPSF` models from
 `~photutils.segmentation.SourceCatalog.make_adaptive_models`, and
 `~photutils.segmentation.SourceCatalog.make_adaptive_model_image`
-makes a model image for checking the residuals. See
+makes a model image for checking the residuals. The limits of the fit
+are set with the new ``adaptive_max_iter``, ``adaptive_max_shift``,
+and ``adaptive_max_moment`` keywords. They default to the GalSim
+values, and can be increased to fit very large sources. See
 :ref:`photutils-segmentation-adaptive-moments` for more details.
 
 

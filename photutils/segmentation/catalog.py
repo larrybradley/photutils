@@ -90,8 +90,9 @@ _LOCAL_BKG_SCALE = 1.5
 # local background of a source with fewer pixels is zero.
 _LOCAL_BKG_MIN_PIXELS = 10
 
-# The limits of the adaptive moments fit, which are passed to the
-# batch_adaptive_moments kernel. They are the maximum number of
+# The default limits of the adaptive moments fit (the SourceCatalog
+# ``adaptive_max_iter``, ``adaptive_max_shift``, and
+# ``adaptive_max_moment`` keywords). They are the maximum number of
 # iterations, the maximum drift of the center from its starting
 # position along either axis in pixels, and the maximum absolute value
 # of a second moment in pixels**2. These are the default
@@ -623,6 +624,34 @@ class SourceCatalog:
         will be a circle with this minimum radius. This keyword will be
         ignored if ``detection_catalog`` is input.
 
+    adaptive_max_iter : int, optional
+        The maximum number of iterations of the adaptive moments fit
+        (see `covariance_adaptive`). A fit that does not converge
+        within this number of iterations has an `adaptive_status` of
+        1. The default of 400 is the default ``max_mom2_iter`` of
+        ``galsim.hsm.HSMParams``. This keyword will be ignored if
+        ``detection_catalog`` is input.
+
+    adaptive_max_shift : float, optional
+        The maximum distance in pixels, along either axis, that the
+        center of the adaptive moments fit may move from its starting
+        position (the isophotal `centroid`). A fit that exceeds it has
+        an `adaptive_status` of 5. The default of 15 pixels is the
+        default ``max_ashift`` of ``galsim.hsm.HSMParams``. A very
+        large source may need a larger value. This keyword will be
+        ignored if ``detection_catalog`` is input.
+
+    adaptive_max_moment : float, optional
+        The maximum absolute value of the second moments of the
+        adaptive moments fit, in pixels squared. A fit that exceeds it
+        has an `adaptive_status` of 6. The default of 8000 pixels
+        squared is the default ``max_amoment`` of
+        ``galsim.hsm.HSMParams``. It limits the standard deviation of
+        the fitted Gaussian along the x and y axes to about 89 pixels,
+        so a larger source needs a larger value. The value must be
+        finite. This keyword will be ignored if ``detection_catalog``
+        is input.
+
     detection_catalog : `SourceCatalog`, optional
         A `SourceCatalog` object for the detection image. The
         segmentation image used to create the detection catalog must be
@@ -636,9 +665,11 @@ class SourceCatalog:
         unmasked area in the input ``data``. The detection catalog
         centroids and shape properties will also be used to perform
         aperture photometry (i.e., circular and Kron). If
-        ``detection_catalog`` is input, then the input
-        ``wcs``, ``aperture_mask_method``, and
-        ``kron_params`` keywords will be ignored. This keyword affects
+        ``detection_catalog`` is input, then the input ``wcs``,
+        ``aperture_mask_method``, ``kron_params``,
+        ``adaptive_max_iter``, ``adaptive_max_shift``, and
+        ``adaptive_max_moment`` keywords will be ignored. This
+        keyword affects
         `circular_photometry` (including returned apertures), all Kron
         parameters (Kron radius, flux, flux errors, apertures, and
         custom `kron_photometry`), and `flux_radius`. The aperture
@@ -805,8 +836,11 @@ class SourceCatalog:
     def __init__(self, data, segmentation_image, *, convolved_data=None,
                  error=None, mask=None, background=None, wcs=None,
                  local_bkg_width=0, aperture_mask_method='correct',
-                 kron_params=(2.5, 1.4, 0.0), detection_catalog=None,
-                 n_threads=1, progress_bar=False):
+                 kron_params=(2.5, 1.4, 0.0),
+                 adaptive_max_iter=_ADAPTIVE_MAX_ITER,
+                 adaptive_max_shift=_ADAPTIVE_MAX_SHIFT,
+                 adaptive_max_moment=_ADAPTIVE_MAX_MOMENT,
+                 detection_catalog=None, n_threads=1, progress_bar=False):
 
         data, mask = split_masked_array(data, mask)
         convolved_data, mask = split_masked_array(convolved_data, mask)
@@ -831,6 +865,12 @@ class SourceCatalog:
         self.aperture_mask_method = self._validate_aperture_mask_method(
             aperture_mask_method)
         self.kron_params = self._validate_kron_params(kron_params)
+        self.adaptive_max_iter = self._validate_adaptive_max_iter(
+            adaptive_max_iter)
+        self.adaptive_max_shift = self._validate_positive_number(
+            adaptive_max_shift, 'adaptive_max_shift', finite=False)
+        self.adaptive_max_moment = self._validate_positive_number(
+            adaptive_max_moment, 'adaptive_max_moment', finite=True)
         self.progress_bar = progress_bar
 
         if (isinstance(n_threads, bool)
@@ -853,7 +893,9 @@ class SourceCatalog:
 
         self._detection_catalog = self._validate_detection_catalog(
             detection_catalog)
-        attrs = ('wcs', 'aperture_mask_method', 'kron_params')
+        attrs = ('wcs', 'aperture_mask_method', 'kron_params',
+                 'adaptive_max_iter', 'adaptive_max_shift',
+                 'adaptive_max_moment')
         if self._detection_catalog is not None:
             for attr in attrs:
                 setattr(self, attr, getattr(self._detection_catalog, attr))
@@ -946,6 +988,50 @@ class SourceCatalog:
             msg = 'kron_params[2] must be >= 0'
             raise ValueError(msg)
         return tuple(kron_params)
+
+    @staticmethod
+    def _validate_adaptive_max_iter(adaptive_max_iter):
+        if (isinstance(adaptive_max_iter, bool)
+                or not isinstance(adaptive_max_iter, (int, np.integer))
+                or adaptive_max_iter < 1):
+            msg = 'adaptive_max_iter must be a positive integer'
+            raise ValueError(msg)
+        return int(adaptive_max_iter)
+
+    @staticmethod
+    def _validate_positive_number(value, name, *, finite):
+        """
+        Validate a positive real number and return it as a float.
+
+        Only a real number is valid, so a string, `None`, a bool, a
+        complex number, and a `~astropy.units.Quantity` are rejected.
+
+        Parameters
+        ----------
+        value : float
+            The value to validate.
+
+        name : str
+            The name of the value, for the error message.
+
+        finite : bool
+            Whether the value must be finite. If `False`, positive
+            infinity is valid.
+
+        Returns
+        -------
+        result : float
+            The validated value.
+        """
+        array = np.asarray(value)
+        valid = (not isinstance(value, u.Quantity) and array.ndim == 0
+                 and array.dtype.kind in 'fiu' and array > 0
+                 and (np.isfinite(array) or not finite))
+        if not valid:
+            kind = 'finite positive' if finite else 'positive'
+            msg = f'{name} must be a {kind} number'
+            raise ValueError(msg)
+        return float(array)
 
     def _validate_detection_catalog(self, detection_catalog):
         if detection_catalog is None:
@@ -1047,8 +1133,9 @@ class SourceCatalog:
         init_attr = ('_data', '_segmentation_image', '_error', '_mask',
                      '_background', 'wcs', '_data_unit', '_convolved_data',
                      'local_bkg_width', 'aperture_mask_method',
-                     'kron_params', 'n_threads', 'progress_bar',
-                     '_batch_arrays_cache')
+                     'kron_params', 'adaptive_max_iter',
+                     'adaptive_max_shift', 'adaptive_max_moment',
+                     'n_threads', 'progress_bar', '_batch_arrays_cache')
         for attr in init_attr:
             setattr(newcls, attr, getattr(self, attr))
 
@@ -3189,8 +3276,9 @@ class SourceCatalog:
             merge=_concatenate_arrays,
             data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
             seg_method=SEG_METHOD_CODES[self.aperture_mask_method],
-            max_iter=_ADAPTIVE_MAX_ITER, max_shift=_ADAPTIVE_MAX_SHIFT,
-            max_moment=_ADAPTIVE_MAX_MOMENT)
+            max_iter=self.adaptive_max_iter,
+            max_shift=self.adaptive_max_shift,
+            max_moment=self.adaptive_max_moment)
         result = np.empty(len(status), dtype=_ADAPTIVE_DTYPE)
         result['moments'] = moments
         result['status'] = status
@@ -3219,7 +3307,8 @@ class SourceCatalog:
 
         * 0: The fit converged.
 
-        * 1: The fit did not converge within 400 iterations.
+        * 1: The fit did not converge within ``adaptive_max_iter``
+          iterations (400 by default).
 
         * 2: The source was skipped because its starting centroid is
           not finite.
@@ -3230,10 +3319,12 @@ class SourceCatalog:
         * 4: The moments were not positive definite, were singular
           (the source is too small), or were NaN.
 
-        * 5: The centroid drifted more than 15 pixels from its
-          starting position.
+        * 5: The centroid drifted more than ``adaptive_max_shift``
+          pixels (15 by default) from its starting position along
+          either axis.
 
-        * 6: A second moment exceeded 8000 pixels squared.
+        * 6: A second moment exceeded ``adaptive_max_moment`` pixels
+          squared (8000 by default).
 
         * 7: The fit converged, but the weight window of the final
           iteration extends past the image edge. The window is clipped
@@ -3246,8 +3337,10 @@ class SourceCatalog:
         The fit failed for the codes 1 through 6, and the other
         adaptive moments properties are then NaN, except for
         `n_iter_adaptive`. This status is not part of `flags`. The
-        limits for the codes 1, 5, and 6 are the defaults of GalSim
-        (see `covariance_adaptive`).
+        limits for the codes 1, 5, and 6 are set with the
+        ``adaptive_max_iter``, ``adaptive_max_shift``, and
+        ``adaptive_max_moment`` keywords of `SourceCatalog`. Their
+        defaults are those of GalSim (see `covariance_adaptive`).
         """
         return self._adaptive_moments_batch['status'].copy()
 
@@ -3359,16 +3452,23 @@ class SourceCatalog:
         was input, the fit is that of the detection catalog.
 
         The iteration, its step bound of 0.25, its convergence
-        threshold of 1e-6, and its limits of 400 iterations, a 15 pixel
-        centroid drift, and a second moment of 8000 pixels squared
-        are those of the ``galsim.hsm.FindAdaptiveMom`` function and
-        the default ``galsim.hsm.HSMParams`` of GalSim (Rowe et al.
-        2015, Astronomy and Computing, 10, 121). GalSim's HSM module,
-        which implements this method, is described by Hirata & Seljak
-        (2003) and Mandelbaum et al. (2005, MNRAS 361, 1287). The drift
-        and second moment limits are in pixels, so the fit of a very
-        large source (with a sigma of tens of pixels or more) can fail
-        with an `adaptive_status` of 5 or 6.
+        threshold of 1e-6, and its default limits of 400 iterations, a
+        15 pixel centroid drift, and a second moment of 8000 pixels
+        squared are those of the ``galsim.hsm.FindAdaptiveMom``
+        function and the default ``galsim.hsm.HSMParams`` of GalSim
+        (Rowe et al. 2015, Astronomy and Computing, 10, 121). GalSim's
+        HSM module, which implements this method, is described by
+        Hirata & Seljak (2003) and Mandelbaum et al. (2005, MNRAS 361,
+        1287).
+
+        The three limits are set with the ``adaptive_max_iter``,
+        ``adaptive_max_shift``, and ``adaptive_max_moment`` keywords of
+        `SourceCatalog`. The drift and second moment limits are in
+        pixels, so with their default values the fit of a very large
+        source fails with an `adaptive_status` of 5 or 6. A source
+        whose standard deviation along the x or y axis is larger than
+        about 89 pixels always exceeds the default second moment limit.
+        Increase the limits to fit such sources.
 
         A failed fit is reported as NaN and is not replaced with the
         isophotal values. See `adaptive_status` for the codes.
@@ -3622,11 +3722,11 @@ class SourceCatalog:
         The number of iterations of the adaptive moments fit as an
         integer array.
 
-        A fit that did not converge (`adaptive_status` of 1) has 400
-        iterations. A failed fit has the number of iterations completed
-        before it failed, and a skipped fit (`adaptive_status` of 2)
-        has 0. See `covariance_adaptive` for details about the
-        algorithm.
+        A fit that did not converge (`adaptive_status` of 1) has
+        ``adaptive_max_iter`` iterations (400 by default). A failed fit
+        has the number of iterations completed before it failed, and a
+        skipped fit (`adaptive_status` of 2) has 0. See
+        `covariance_adaptive` for details about the algorithm.
         """
         return self._adaptive_moments_batch['n_iter'].copy()
 
@@ -3635,15 +3735,7 @@ class SourceCatalog:
         Make the adaptive moments elliptical apertures for each source,
         always returned as a list.
         """
-        # Only a real number is valid, so a string, None, a bool, a
-        # complex number, and a Quantity are rejected
-        value = np.asarray(scale)
-        if (isinstance(scale, u.Quantity) or value.ndim != 0
-                or value.dtype.kind not in 'fiu'
-                or not (np.isfinite(value) and value > 0)):
-            msg = 'scale must be a finite positive number'
-            raise ValueError(msg)
-        scale = float(value)
+        scale = self._validate_positive_number(scale, 'scale', finite=True)
 
         # A failed fit has NaN parameters, so no sources are skipped
         xycen = self._array('centroid_adaptive')

@@ -147,7 +147,9 @@ New Features
     methods make and plot the elliptical apertures of the fitted
     Gaussians, and the new ``make_adaptive_models`` and
     ``make_adaptive_model_image`` methods make ``GaussianPSF`` models
-    of them and a model image. [#2588]
+    of them and a model image. The new ``adaptive_max_iter``,
+    ``adaptive_max_shift``, and ``adaptive_max_moment`` keywords set
+    the limits of the fit, which default to the GalSim values. [#2588]
 
 Bug Fixes
 ^^^^^^^^^
