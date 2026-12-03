@@ -3583,15 +3583,15 @@ class SourceCatalog:
         Make the adaptive moments elliptical apertures for each source,
         always returned as a list.
         """
-        try:
-            valid = (np.ndim(scale) == 0 and np.isfinite(scale)
-                     and scale > 0)
-        except TypeError:
-            # A non-numeric scale (e.g., a string or None)
-            valid = False
-        if not valid:
+        # Only a real number is valid, so a string, None, a bool, a
+        # complex number, and a Quantity are rejected
+        value = np.asarray(scale)
+        if (isinstance(scale, u.Quantity) or value.ndim != 0
+                or value.dtype.kind not in 'fiu'
+                or not (np.isfinite(value) and value > 0)):
             msg = 'scale must be a finite positive number'
             raise ValueError(msg)
+        scale = float(value)
 
         # A failed fit has NaN parameters, so no sources are skipped
         xycen = self._array('centroid_adaptive')

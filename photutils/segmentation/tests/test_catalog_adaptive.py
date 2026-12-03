@@ -604,7 +604,9 @@ def test_make_adaptive_apertures_detcat(scene):
 
 
 @pytest.mark.parametrize('scale', [0.0, -1.0, np.nan, np.inf,
-                                   np.array([1.0, 2.0]), 'a', None])
+                                   np.array([1.0, 2.0]), 'a', None, True,
+                                   np.complex128(2 + 3j), 2.0 * u.pix,
+                                   2.0 * u.dimensionless_unscaled])
 def test_make_adaptive_apertures_invalid_scale(scene, scale):
     cat = make_catalog(scene)
     match = 'scale must be a finite positive number'
@@ -612,6 +614,14 @@ def test_make_adaptive_apertures_invalid_scale(scene, scale):
         cat.make_adaptive_apertures(scale=scale)
     with pytest.raises(ValueError, match=match):
         cat.plot_adaptive_apertures(scale=scale)
+
+
+@pytest.mark.parametrize('scale', [2, 2.0, np.float32(2.0), np.int64(2),
+                                   np.array(2.0)])
+def test_make_adaptive_apertures_scale_types(scene, scale):
+    cat = make_catalog(scene)[1]
+    aperture = cat.make_adaptive_apertures(scale=scale)
+    assert_allclose(aperture.a, 2.0 * cat.semimajor_axis_adaptive.value)
 
 
 def test_adaptive_apertures_keyword_only(scene):
