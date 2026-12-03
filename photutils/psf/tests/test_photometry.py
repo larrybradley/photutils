@@ -3831,6 +3831,32 @@ class TestSkyColumns:
         with pytest.raises(ValueError, match=match):
             psfphot(data, error=error, init_params=init_params, wcs=wcs)
 
+    def test_invalid_wcs_before_fit(self, monkeypatch):
+        """
+        Test that an invalid ``wcs`` is rejected before the sources are
+        fit.
+        """
+        psf_model, data, error, init_params = self.make_data()
+        psfphot = PSFPhotometry(psf_model, (7, 7), aperture_radius=4)
+
+        def fit_sources(*_args, **_kwargs):
+            msg = 'the sources were fit'
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(psfphot, '_fit_sources', fit_sources)
+
+        wcs = WCS(naxis=2)
+        wcs.wcs.ctype = ['LINEAR', 'LINEAR']
+        match = 'wcs must have exactly one celestial longitude axis'
+        with pytest.raises(ValueError, match=match):
+            psfphot(data, error=error, init_params=init_params, wcs=wcs)
+        assert psfphot.results is None
+
+        match = 'wcs must be a WCS object'
+        with pytest.raises(TypeError, match=match):
+            psfphot(data, error=error, init_params=init_params, wcs='wcs')
+        assert psfphot.results is None
+
     def test_invalid_and_fixed(self, test_data):
         data, error, sources = test_data
         wcs = make_rotated_wcs()

@@ -1811,6 +1811,35 @@ class PSFPhotometry(_ModelImageMixin):
         return data.wcs
 
     @staticmethod
+    def _validate_wcs(wcs):
+        """
+        Validate the ``wcs`` keyword.
+
+        The WCS is checked before the sources are fit so that an invalid
+        WCS does not raise an error only after the fit has completed.
+
+        Parameters
+        ----------
+        wcs : WCS object
+            The wcs keyword value passed to ``__call__``.
+
+        Raises
+        ------
+        TypeError
+            If ``wcs`` does not support the astropy shared interface
+            for WCS.
+
+        ValueError
+            If ``wcs`` does not have exactly one celestial longitude
+            axis and one celestial latitude axis.
+        """
+        if not hasattr(wcs, 'pixel_to_world'):
+            msg = ('wcs must be a WCS object that supports the astropy '
+                   'shared interface for WCS')
+            raise TypeError(msg)
+        get_celestial_axis_indices(wcs)
+
+    @staticmethod
     def _check_nddata_kwargs(*, mask, error, wcs):
         """
         Reject explicit mask/error/wcs keywords for NDData inputs.
@@ -1854,6 +1883,8 @@ class PSFPhotometry(_ModelImageMixin):
                 self._check_nddata_kwargs(mask=mask, error=error, wcs=wcs)
                 wcs = self._get_nddata_wcs(data)
                 data, mask, error = self._coerce_nddata(data)
+            elif wcs is not None:
+                self._validate_wcs(wcs)
 
             data, mask = split_masked_array(data, mask)
 
