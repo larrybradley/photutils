@@ -993,9 +993,9 @@ such a source is pulled inward and its size is underestimated. A
 converged fit whose weight window extends past the image edge has a
 status of 7. The window extends to about 5.7 sigma, where the weight
 is 1e-7, so a status of 7 alone indicates only a small loss. For a
-Gaussian source, the size is underestimated by a few parts in 100,000
-when the edge is 3 sigma from the center, by a few tenths of a percent
-at 2 sigma, and by 5 to 8 percent at 1 sigma. The
+Gaussian source, the size is underestimated by about 1 part in 10,000
+or less when the edge is 3 sigma from the center, by up to about 1
+percent at 2 sigma, and by 5 to 10 percent at 1 sigma. The
 `~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`
 property gives the fraction of the pixels within the 3-sigma ellipse
 of the fitted Gaussian that do not contribute to the fit because they
