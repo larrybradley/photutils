@@ -94,6 +94,13 @@ _LOCAL_BKG_MIN_PIXELS = 10
 # is the default ``max_mom2_iter`` of ``galsim.hsm.HSMParams``.
 _ADAPTIVE_MAX_ITER = 400
 
+# The record of one source in the adaptive moments kernel output, with
+# the fit ``(x, y, mxx, myy, mxy, rho4)``, the status code, and the
+# number of iterations. A structured array, unlike a tuple of arrays,
+# is sliced per source when a catalog is indexed.
+_ADAPTIVE_DTYPE = np.dtype([('moments', np.float64, (6,)),
+                            ('status', np.intp), ('n_iter', np.intp)])
+
 
 class _SegmentValues:
     """
@@ -769,8 +776,7 @@ class SourceCatalog:
     # __getitem__ drops them from the sliced catalog, which recomputes
     # them on demand.
     _recompute_on_slice = ('_flux_radius_optimizer_args',
-                           '_local_background_batch',
-                           '_adaptive_moments_batch')
+                           '_local_background_batch')
 
     @deprecated_renamed_argument('segment_img', 'segmentation_image', '3.0',
                                  until='4.0')
@@ -3132,10 +3138,11 @@ class SourceCatalog:
         """
         The adaptive moments kernel output.
 
-        A tuple of the fit as a 2D array with columns ``(x, y, mxx,
-        myy, mxy, rho4)`` and shape ``(n_labels, 6)``, the integer
-        status code of each source, and the integer number of
-        iterations of each source.
+        A structured array of length ``n_labels`` with the fields
+        ``'moments'``, the fit ``(x, y, mxx, myy, mxy, rho4)`` of each
+        source, ``'status'``, the integer status code of each source,
+        and ``'n_iter'``, the integer number of iterations of each
+        source.
 
         This is the single computation behind the adaptive moments
         properties. See `covariance_adaptive` for the algorithm
@@ -3158,7 +3165,7 @@ class SourceCatalog:
         local_bkg = np.ascontiguousarray(self._local_background,
                                          dtype=np.float64)
         arrays = self._get_batch_arrays()
-        return self._threaded_batch(
+        moments, status, n_iter = self._threaded_batch(
             batch_adaptive_moments,
             {'labels': self._batch_labels(), 'xcen0': x_centroid,
              'ycen0': y_centroid,
@@ -3168,6 +3175,11 @@ class SourceCatalog:
             data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
             seg_method=SEG_METHOD_CODES[self.aperture_mask_method],
             max_iter=_ADAPTIVE_MAX_ITER)
+        result = np.empty(len(status), dtype=_ADAPTIVE_DTYPE)
+        result['moments'] = moments
+        result['status'] = status
+        result['n_iter'] = n_iter
+        return result
 
     @cached_property
     @use_detcat
@@ -3178,7 +3190,7 @@ class SourceCatalog:
 
         The rows are NaN where the fit failed (see `adaptive_status`).
         """
-        return self._adaptive_moments_batch[0]
+        return self._adaptive_moments_batch['moments']
 
     @cached_property
     @use_detcat
@@ -3219,7 +3231,7 @@ class SourceCatalog:
         limits for the codes 1, 5, and 6 are the defaults of GalSim
         (see `covariance_adaptive`).
         """
-        return self._adaptive_moments_batch[1].copy()
+        return self._adaptive_moments_batch['status'].copy()
 
     @cached_property
     @use_detcat
@@ -3553,7 +3565,7 @@ class SourceCatalog:
         has 0. See `covariance_adaptive` for details about the
         algorithm.
         """
-        return self._adaptive_moments_batch[2].copy()
+        return self._adaptive_moments_batch['n_iter'].copy()
 
     def _make_adaptive_apertures(self, scale):
         """

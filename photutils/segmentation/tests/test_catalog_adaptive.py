@@ -247,12 +247,18 @@ def test_catalog_adaptive_slicing(scene):
     assert np.ndim(scalar.sigma_adaptive.value) == 0
 
     # The status and iteration count are first read on the sliced
-    # catalog, after the parent cached only the fit
+    # catalog, after the parent cached only the fit. The sliced catalog
+    # keeps the kernel output of the parent, so it does not refit.
     parent = make_catalog(scene)
     assert parent.sigma_adaptive is not None
-    sliced = parent[2:6]
-    assert_array_equal(sliced.adaptive_status, cat.adaptive_status[2:6])
-    assert_array_equal(sliced.n_iter_adaptive, cat.n_iter_adaptive[2:6])
+    for index in (slice(2, 6), [5, 2], 3):
+        sliced = parent[index]
+        assert '_adaptive_moments_batch' in sliced.__dict__
+        assert_array_equal(sliced.adaptive_status,
+                           cat.adaptive_status[index])
+        assert_array_equal(sliced.n_iter_adaptive,
+                           cat.n_iter_adaptive[index])
+        assert_array_equal(sliced.rho4_adaptive, cat.rho4_adaptive[index])
 
 
 def test_catalog_adaptive_n_threads(scene):
