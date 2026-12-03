@@ -123,14 +123,14 @@ New Features
 
   - The results tables of ``PSFPhotometry`` and
     ``IterativePSFPhotometry`` now have an ``xy_cov`` column with the
-    covariance of the fitted x and y positions. [#2531]
+    covariance of the fitted x and y positions. [#2590]
 
   - ``PSFPhotometry`` and ``IterativePSFPhotometry`` now accept a
     ``wcs`` keyword, which is also taken from the ``wcs`` attribute of
     an ``NDData`` input if that WCS is celestial. If a WCS is input,
     the results table includes ``sky_centroid``,
     ``sky_centroid_ra_err``, and ``sky_centroid_dec_err`` columns with
-    the sky positions of the fitted sources and their errors. [#2532]
+    the sky positions of the fitted sources and their errors. [#2590]
 
 - ``photutils.segmentation``
 
@@ -146,7 +146,7 @@ New Features
     errors (e.g., from centroiding or PSF fitting) to East and North
     sky position errors in arcsec using the local WCS Jacobian at each
     position. An optional ``xy_cov`` keyword includes the covariance of
-    the ``x`` and ``y`` errors. [#2530]
+    the ``x`` and ``y`` errors. [#2590]
 
 Bug Fixes
 ^^^^^^^^^
@@ -174,7 +174,7 @@ Bug Fixes
 
   - Fixed ``ApertureStats.sky_orientation`` so that it is NaN for a
     centroid outside the bounding box of a ``gwcs`` WCS, where
-    ``sky_centroid`` is also NaN. [#2530]
+    ``sky_centroid`` is also NaN. [#2590]
 
 - ``photutils.background``
 
@@ -476,7 +476,7 @@ Bug Fixes
     ``sky_centroid_err``, ``sky_centroid_win_ra_err``) and
     ``sky_orientation`` so that they are NaN for a centroid outside the
     bounding box of a ``gwcs`` WCS, where the sky centroid is also NaN.
-    [#2530]
+    [#2590]
 
 - ``photutils.utils``
 
@@ -853,7 +853,7 @@ API Changes
     ``wcs`` attribute of an ``NDData`` input, which was previously
     ignored. If that WCS is celestial, the results table includes the
     ``sky_centroid``, ``sky_centroid_ra_err``, and
-    ``sky_centroid_dec_err`` columns. [#2532]
+    ``sky_centroid_dec_err`` columns. [#2590]
 
 - ``photutils.segmentation``
 
