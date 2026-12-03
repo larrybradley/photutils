@@ -578,14 +578,18 @@ class SourceCatalog:
         affects the ``min_value``, ``max_value``, ``segment_flux``,
         ``kron_flux``, and ``flux_radius`` properties. It is also used
         when calculating circular and Kron aperture photometry (i.e.,
-        `circular_photometry` and `kron_photometry`). It does not affect
-        the moment-based morphological properties of the source.
+        `circular_photometry` and `kron_photometry`). It is subtracted
+        in the adaptive moments fit and its flux (e.g.,
+        `covariance_adaptive` and `flux_adaptive`). It does not affect
+        the isophotal moment-based morphological properties of the
+        source.
 
     aperture_mask_method : {'correct', 'mask', 'none'}, optional
         The method used to handle neighboring sources when performing
         aperture photometry (e.g., circular apertures or elliptical Kron
         apertures). This parameter also affects the Kron radius, the
-        windowed centroids, and `flux_radius`. The options are:
+        windowed centroids, `flux_radius`, and the adaptive moments
+        properties (e.g., `covariance_adaptive`). The options are:
 
         * 'correct': replace pixels assigned to neighboring sources
           with the pixels on the opposite side of the source center
@@ -637,22 +641,26 @@ class SourceCatalog:
         of the Kron flux measured in the input ``data``, so it is not
         the ``flux_radius`` of the detection catalog. The windowed
         centroids are those of the detection catalog, which uses its
-        own half-light radius to compute them.
+        own half-light radius to compute them. The adaptive moments
+        properties are also those of the detection catalog, except for
+        `flux_adaptive`, `flux_adaptive_err`, and
+        `masked_fraction_adaptive`, which are measured in the input
+        ``data`` using the detection catalog adaptive moments.
 
     n_threads : int, optional
         The number of threads to use for the compiled per-source
         measurements: the isophotal moments and their errors, the
         segment pixel statistics (e.g., `segment_flux`), the windowed
         and quadratic centroids, `perimeter`, the local background,
-        the Kron radii and photometry, `circular_photometry`, and
-        `flux_radius`, and thus every property derived from them. The
-        default is 1 (no multithreading). When ``n_threads`` > 1, the
-        sources are divided into chunks that are processed
-        concurrently. The per-source results are independent, so they
-        are identical to the single-threaded computation. The
-        underlying kernels release the Python global interpreter lock
-        (GIL), so multithreading can significantly speed up these
-        measurements for many sources.
+        the Kron radii and photometry, `circular_photometry`,
+        `flux_radius`, and the adaptive moments, and thus every
+        property derived from them. The default is 1 (no
+        multithreading). When ``n_threads`` > 1, the sources are
+        divided into chunks that are processed concurrently. The
+        per-source results are independent, so they are identical to
+        the single-threaded computation. The underlying kernels release
+        the Python global interpreter lock (GIL), so multithreading can
+        significantly speed up these measurements for many sources.
 
     progress_bar : bool, optional
         Whether to display a progress bar when calculating properties.
@@ -3481,8 +3489,9 @@ class SourceCatalog:
         the fit (those of the detection catalog if a
         ``detection_catalog`` was input), and the pixel values ``I``
         and the local background are those of this catalog. It is
-        local-background subtracted. It is NaN where the fit failed.
-        See `covariance_adaptive` for details about the algorithm.
+        local-background subtracted. It is NaN where the fit failed and
+        for a source that is completely masked in this catalog. See
+        `covariance_adaptive` for details about the algorithm.
         """
         flux = self._adaptive_flux_results[:, 0].copy()
         if self._data_unit is not None:
@@ -3498,7 +3507,7 @@ class SourceCatalog:
         The sum is over the pixels that contribute to `flux_adaptive`,
         with the input ``error`` values of this catalog. If ``error``
         was not input, then the errors are NaN. The error is NaN where
-        the fit failed.
+        `flux_adaptive` is NaN.
 
         The weight function ``W`` is treated as fixed. Its center and
         covariance are themselves measured from the data, and the flux
@@ -3532,12 +3541,12 @@ class SourceCatalog:
         Like `flux_adaptive`, this is a forced measurement. If a
         ``detection_catalog`` was input, the ellipse is that of the
         detection catalog fit, and the pixels that do not contribute
-        are those of this catalog (its ``mask``, its nonfinite data
-        values, and its ``aperture_mask_method``). The fraction then
-        describes the `flux_adaptive` of this catalog. Use the
-        ``masked_fraction_adaptive`` of the detection catalog for the
-        fit itself. The fraction is NaN where the fit failed (see
-        `adaptive_status`).
+        are those of this catalog (its ``mask`` and its nonfinite data
+        values, with the ``aperture_mask_method`` of the detection
+        catalog). The fraction then describes the `flux_adaptive` of
+        this catalog. Use the ``masked_fraction_adaptive`` of the
+        detection catalog for the fit itself. The fraction is NaN where
+        the fit failed (see `adaptive_status`).
         """
         fit = self._adaptive_moments_results
         arrays = self._get_batch_arrays()

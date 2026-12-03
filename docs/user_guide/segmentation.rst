@@ -881,7 +881,7 @@ the pixel values are weighted by the current elliptical Gaussian, and
 the weighted centroid and second moments define the next Gaussian. The
 iteration stops when the Gaussian no longer changes.
 
-The adaptive properties have the suffix ``_adaptive``. They are
+The names of the adaptive properties contain ``_adaptive``. They are
 `~photutils.segmentation.SourceCatalog.centroid_adaptive`,
 `~photutils.segmentation.SourceCatalog.x_centroid_adaptive`,
 `~photutils.segmentation.SourceCatalog.y_centroid_adaptive`,
@@ -938,12 +938,12 @@ adaptive properties. They do not fall back to the isophotal
 values. A status of 0 means the fit converged. The other codes mean
 that the fit did not converge within 400 iterations (1), was skipped
 because the starting centroid was not finite (2), had no usable pixels
-or a nonpositive or nonfinite weighted flux (3, the common case for
-faint sources), had moments that were not positive definite, were
-singular (the source is too small), or were NaN (4), moved the centroid
-more than 15 pixels (5), or grew a second moment above 8000 pixels
-squared (6). A status of 7 means the fit converged, but its weight
-window extends past the image edge (see below). See
+or a nonpositive or nonfinite weighted flux (3), had moments that were
+not positive definite, were singular (the source is too small), or were
+NaN (4), moved the centroid more than 15 pixels (5), or grew a second
+moment above 8000 pixels squared (6). A status of 7 means the fit
+converged, but its weight window extends past the image edge (see
+below). See
 `~photutils.segmentation.SourceCatalog.adaptive_status`
 for details. The status is not part of the ``flags``. The limits
 of 400 iterations, a 15 pixel centroid drift, and a second moment of
@@ -1021,10 +1021,11 @@ aperture is made where the fit failed. Here we keep the converged fits
 apertures. The Kron aperture is a photometry aperture that is scaled
 to enclose most of the light of the source, while the adaptive ellipse
 traces the shape of the best-fit Gaussian. For a Gaussian source,
-the default Kron aperture (``kron_params[0] = 2.5``) is about 2.5 *
-sqrt(pi / 2), or 3.1, times the Gaussian standard deviation, so the
-two ellipses have nearly the same size, and the comparison shows the
-differences in their shapes and orientations:
+the semimajor axis of the default Kron aperture (``kron_params=(2.5,
+1.4, 0.0)``) is about 3.1 to 3.5 times the Gaussian standard deviation,
+depending on the detection threshold, so the two ellipses have similar
+sizes, and the comparison shows the differences in their shapes and
+orientations:
 
 .. doctest-skip::
 
