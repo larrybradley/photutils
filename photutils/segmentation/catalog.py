@@ -102,6 +102,10 @@ _ADAPTIVE_MAX_ITER = 400
 _ADAPTIVE_MAX_SHIFT = 15.0
 _ADAPTIVE_MAX_MOMENT = 8000.0
 
+# The largest ``adaptive_max_iter``, which the adaptive moments kernel
+# takes as a C int
+_ADAPTIVE_MAX_ITER_LIMIT = 2**31 - 1
+
 # The record of one source in the adaptive moments kernel output, with
 # the fit ``(x, y, mxx, myy, mxy, rho4)``, the status code, and the
 # number of iterations. A structured array, unlike a tuple of arrays,
@@ -629,7 +633,8 @@ class SourceCatalog:
         (see `covariance_adaptive`). A fit that does not converge
         within this number of iterations has an `adaptive_status` of
         1. The default of 400 is the default ``max_mom2_iter`` of
-        ``galsim.hsm.HSMParams``. This keyword will be ignored if
+        ``galsim.hsm.HSMParams``. The value must be no larger than
+        ``2**31 - 1``. This keyword will be ignored if
         ``detection_catalog`` is input.
 
     adaptive_max_shift : float, optional
@@ -991,10 +996,13 @@ class SourceCatalog:
 
     @staticmethod
     def _validate_adaptive_max_iter(adaptive_max_iter):
+        # The upper limit is the largest value of the C int that the
+        # adaptive moments kernel takes
         if (isinstance(adaptive_max_iter, bool)
                 or not isinstance(adaptive_max_iter, (int, np.integer))
-                or adaptive_max_iter < 1):
-            msg = 'adaptive_max_iter must be a positive integer'
+                or not 1 <= adaptive_max_iter <= _ADAPTIVE_MAX_ITER_LIMIT):
+            msg = ('adaptive_max_iter must be a positive integer no larger '
+                   f'than {_ADAPTIVE_MAX_ITER_LIMIT}')
             raise ValueError(msg)
         return int(adaptive_max_iter)
 

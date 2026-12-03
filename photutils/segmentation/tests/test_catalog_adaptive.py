@@ -22,6 +22,7 @@ from photutils.segmentation._batch_catalog import (
     batch_adaptive_flux, batch_adaptive_masked_fraction,
     batch_adaptive_moments)
 from photutils.segmentation.catalog import (_ADAPTIVE_MAX_ITER,
+                                            _ADAPTIVE_MAX_ITER_LIMIT,
                                             _ADAPTIVE_MAX_MOMENT,
                                             _ADAPTIVE_MAX_SHIFT)
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
@@ -593,6 +594,7 @@ def test_catalog_adaptive_max_shift():
     ('adaptive_max_iter', 400.0, 'must be a positive integer'),
     ('adaptive_max_iter', True, 'must be a positive integer'),
     ('adaptive_max_iter', None, 'must be a positive integer'),
+    ('adaptive_max_iter', 2**31, 'must be a positive integer no larger'),
     ('adaptive_max_shift', 0.0, 'must be a positive number'),
     ('adaptive_max_shift', -15.0, 'must be a positive number'),
     ('adaptive_max_shift', np.nan, 'must be a positive number'),
@@ -609,6 +611,18 @@ def test_catalog_adaptive_max_shift():
 def test_catalog_adaptive_limits_invalid(scene, name, value, match):
     with pytest.raises(ValueError, match=f'{name} {match}'):
         SourceCatalog(scene['data'], scene['segm'], **{name: value})
+
+
+def test_catalog_adaptive_max_iter_limit():
+    """
+    Test that the largest valid ``adaptive_max_iter`` is accepted by
+    the kernel, which takes it as a C int.
+    """
+    assert _ADAPTIVE_MAX_ITER_LIMIT == 2**31 - 1
+    cat = _single_source_catalog(_gaussian_image(np.eye(2) * 9.0),
+                                 adaptive_max_iter=_ADAPTIVE_MAX_ITER_LIMIT)
+    assert cat.adaptive_max_iter == _ADAPTIVE_MAX_ITER_LIMIT
+    assert_array_equal(cat.adaptive_status, 0)
 
 
 def test_catalog_adaptive_limits_detcat_and_slicing(scene):
