@@ -36,6 +36,12 @@ _MIN_SAMPLES = 1000
 # data and weights that the kernel cannot read are converted
 _BAND_PIXELS = 2**21
 
+# The approximate number of pixels in each block of rows in which wide
+# weights are scaled to float32 values. The blocks keep the temporary
+# arrays small. Much smaller blocks make the threads wait for each
+# other between the many short array operations.
+_BLOCK_PIXELS = 2**18
+
 # The standard deviation of the statistic for uncorrelated noise is
 # about 0.5 / patch_size. Noise that is strongly correlated between
 # adjacent pixels increases it by up to about a factor of 2. A larger
@@ -276,6 +282,46 @@ def _kernel_ready(array, dtype):
     return array.dtype == dtype and array.flags.c_contiguous
 
 
+def _scale_weights(weights, scale):
+    """
+    Divide wide weights by their typical value and return them as
+    float32 values.
+
+    The ratios are limited to the range that the kernel keeps, which
+    is within the range of float32 values. A weight that is too large
+    or too small for a float32 value is therefore limited like any
+    other weight, and only the invalid weights are excluded.
+
+    Parameters
+    ----------
+    weights : 2D `~numpy.ndarray`
+        The weights, with a floating-point data type that is wider
+        than float32.
+
+    scale : float
+        The typical weight.
+
+    Returns
+    -------
+    result : 2D float32 `~numpy.ndarray`
+        The C-contiguous ratios of the weights to ``scale``, limited to
+        within a factor of ``_MAX_WEIGHT_RATIO`` of 1. The nonfinite
+        and nonpositive weights are zero.
+    """
+    result = np.empty(weights.shape, dtype=np.float32)
+    ny, nx = weights.shape
+    block_rows = max(1, _BLOCK_PIXELS // max(1, nx))
+    for start in range(0, ny, block_rows):
+        block = weights[start:start + block_rows]
+        with np.errstate(over='ignore'):
+            ratio = block / scale
+        invalid = ~(np.isfinite(block) & (block > 0))
+        np.clip(ratio, 1.0 / _MAX_WEIGHT_RATIO, _MAX_WEIGHT_RATIO, out=ratio)
+        ratio[invalid] = 0.0
+        result[start:start + block_rows] = ratio
+    return result
+
+
 def _validate_n_threads(n_threads):
     """
     Validate the number of threads.
@@ -385,9 +431,9 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
         # The kernel reads the weights with the data type of the data.
         # Wider weights can be outside of the range of float32 values
         # (e.g., the inverse variances of data in small flux units),
-        # so they are divided by the typical weight when they are
-        # converted. The statistic does not depend on the scale of the
-        # weights.
+        # so they are divided by the typical weight and limited when
+        # they are converted. The statistic does not depend on the
+        # scale of the weights.
         if (dtype == np.float32 and weights.dtype.kind == 'f'
                 and weights.dtype.itemsize > dtype.itemsize):
             weight_scale = typical_weight
@@ -440,8 +486,7 @@ def _make_map(data, *, patch_size, mask, weights, n_threads,
         band = slice(lower, min(stop + margin, ny))
         band_weights = None
         if weight_scale is not None:
-            band_weights = np.empty(data[band].shape, dtype=dtype)
-            np.divide(weights[band], weight_scale, out=band_weights)
+            band_weights = _scale_weights(weights[band], weight_scale)
         elif weights is not None:
             band_weights = np.ascontiguousarray(weights[band], dtype=dtype)
         morans_i_rows(
