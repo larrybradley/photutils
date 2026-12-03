@@ -129,8 +129,9 @@ def _driver_values(cat):
     }
 
 
-def test_catalog_adaptive_matches_driver(scene):
-    cat = make_catalog(scene)
+@pytest.mark.parametrize('method', ['correct', 'mask', 'none'])
+def test_catalog_adaptive_matches_driver(scene, method):
+    cat = make_catalog(scene, aperture_mask_method=method)
     expected = _driver_values(cat)
     assert set(expected) == set(PROPERTY_NAMES)
     assert np.any(np.isfinite(expected['sigma_adaptive']))
@@ -148,6 +149,17 @@ def test_catalog_adaptive_matches_driver(scene):
         else:
             assert_allclose(value, expected[name], rtol=0, atol=0,
                             equal_nan=True, err_msg=name)
+
+
+def test_catalog_adaptive_mask_method(scene):
+    """
+    Test that ``aperture_mask_method`` changes the adaptive moments of
+    the sources with neighbors.
+    """
+    fluxes = [make_catalog(scene, aperture_mask_method=method).flux_adaptive
+              for method in ('correct', 'mask', 'none')]
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        assert np.any(np.isfinite(fluxes[i]) & (fluxes[i] != fluxes[j]))
 
 
 def test_catalog_adaptive_accuracy():
@@ -273,6 +285,31 @@ def test_catalog_adaptive_n_threads(scene):
                             equal_nan=True, err_msg=name)
 
 
+def test_catalog_adaptive_n_threads_detcat(scene):
+    """
+    Test that the threaded properties of a catalog with a detection
+    catalog match the single-threaded ones.
+    """
+    mask = scene['mask'].copy()
+    mask[98:101, 99:102] = True
+
+    def make(n_threads):
+        cat_det = SourceCatalog(scene['data'], scene['segm'],
+                                mask=scene['mask'], n_threads=n_threads)
+        return SourceCatalog(2 * scene['data'], scene['segm'],
+                             error=scene['error'], mask=mask,
+                             detection_catalog=cat_det,
+                             n_threads=n_threads)
+
+    cat = make(1)
+    threaded = make(4)
+    assert np.any(np.isfinite(cat.flux_adaptive_err))
+    for name in PROPERTY_NAMES:
+        assert_allclose(_value(getattr(threaded, name)),
+                        _value(getattr(cat, name)), rtol=0, atol=0,
+                        equal_nan=True, err_msg=name)
+
+
 def test_catalog_adaptive_detcat(scene):
     data = scene['data']
     segm = scene['segm']
@@ -331,17 +368,24 @@ def test_catalog_adaptive_detcat_own_mask():
     assert cat.make_adaptive_models() == [None]
 
 
-def test_catalog_adaptive_not_converged(monkeypatch):
+def test_catalog_adaptive_not_converged():
     """
     Test that a fit that does not converge has status 1 and NaN
     properties.
+
+    The source has a softened power-law profile with an exponent near
+    1. The weighted moments of such a profile are nearly proportional
+    to the moments of the weight, so each iteration changes the size by
+    only a small factor. The fit would need about 800 iterations to
+    converge, which is twice the limit.
     """
-    monkeypatch.setattr('photutils.segmentation.catalog._ADAPTIVE_MAX_ITER',
-                        2)
-    cov = np.array([[9.0, 2.0], [2.0, 5.0]])
-    cat = _single_source_catalog(_gaussian_image(cov))
+    yy, xx = np.mgrid[0:301, 0:301]
+    data = ((xx - 150)**2 + (yy - 150)**2 + 0.25) ** -0.50625
+    segm = detect_sources(data, 0.2, n_pixels=5)
+    cat = SourceCatalog(data, segm)
+    assert cat.n_labels == 1
     assert_array_equal(cat.adaptive_status, 1)
-    assert_array_equal(cat.n_iter_adaptive, 2)
+    assert_array_equal(cat.n_iter_adaptive, 400)
     for name in PROPERTY_NAMES:
         if name in ('adaptive_status', 'n_iter_adaptive'):
             continue
@@ -431,6 +475,31 @@ def test_catalog_units_detcat_local_bkg(scene):
     assert_allclose(scalar.flux_adaptive.value, cat.flux_adaptive[3].value)
 
 
+def test_catalog_adaptive_detcat_local_bkg(scene):
+    """
+    Test the forced flux with a local background and a detection
+    catalog.
+
+    The data are the detection data scaled by 2 with a constant
+    pedestal added. The local background of the catalog removes the
+    pedestal, so the forced flux is twice the flux of the detection
+    catalog.
+    """
+    data = scene['data']
+    segm = scene['segm']
+    cat_det = SourceCatalog(data, segm, local_bkg_width=5)
+    flux_det = cat_det.flux_adaptive
+    assert np.all(np.isfinite(flux_det))
+
+    cat = SourceCatalog(2 * data + 7, segm, detection_catalog=cat_det,
+                        local_bkg_width=5)
+    assert_allclose(cat.flux_adaptive, 2 * flux_det, rtol=1e-10)
+
+    # Without the local background, the pedestal is part of the flux
+    cat = SourceCatalog(2 * data + 7, segm, detection_catalog=cat_det)
+    assert np.all(cat.flux_adaptive > 2.5 * flux_det)
+
+
 def test_adaptive_not_triggered_by_defaults(scene):
     cat = make_catalog(scene)
     cat.to_table()
@@ -506,7 +575,7 @@ def test_make_adaptive_apertures_detcat(scene):
 
 
 @pytest.mark.parametrize('scale', [0.0, -1.0, np.nan, np.inf,
-                                   np.array([1.0, 2.0])])
+                                   np.array([1.0, 2.0]), 'a', None])
 def test_make_adaptive_apertures_invalid_scale(scene, scale):
     cat = make_catalog(scene)
     match = 'scale must be a finite positive number'

@@ -3572,7 +3572,13 @@ class SourceCatalog:
         Make the adaptive moments elliptical apertures for each source,
         always returned as a list.
         """
-        if np.ndim(scale) != 0 or not (np.isfinite(scale) and scale > 0):
+        try:
+            valid = (np.ndim(scale) == 0 and np.isfinite(scale)
+                     and scale > 0)
+        except TypeError:
+            # A non-numeric scale (e.g., a string or None)
+            valid = False
+        if not valid:
             msg = 'scale must be a finite positive number'
             raise ValueError(msg)
 
