@@ -952,6 +952,14 @@ the image edge (see below). See
 `~photutils.segmentation.SourceCatalog.adaptive_status`
 for details. The status is not part of the ``flags``.
 
+The method assumes a well-sampled source. The fit of a source whose
+standard deviation is smaller than about 0.8 pixels (a FWHM smaller
+than about 2 pixels) can collapse to a singular weight and fail with a
+status of 4, depending on where the center of the source lies within a
+pixel. A fit of such a source that does converge can have a size that
+is wrong by several percent or more. GalSim's ``FindAdaptiveMom`` fails
+for the same sources.
+
 The three limits are set with the ``adaptive_max_iter``,
 ``adaptive_max_shift``, and ``adaptive_max_moment`` keywords of
 `~photutils.segmentation.SourceCatalog`. Their defaults of 400
@@ -970,6 +978,13 @@ limits to fit such sources::
     ...                           adaptive_max_iter=1000,
     ...                           adaptive_max_shift=50.0,
     ...                           adaptive_max_moment=1.0e5)
+
+A fit that needs hundreds of iterations is sensitive to floating-point
+rounding. A tiny change in the data or in the starting position can
+change its number of iterations and, in rare cases, whether it
+converges. Use `~photutils.segmentation.SourceCatalog.n_iter_adaptive`
+to find such fits, and treat them with caution even when their status
+is 0.
 
 The weight window is clipped at the image edge, and masked pixels do
 not contribute. The adaptive moments of sources near the image edge or

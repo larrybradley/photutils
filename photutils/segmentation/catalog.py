@@ -3327,7 +3327,10 @@ class SourceCatalog:
           finite or not positive.
 
         * 4: The moments were not positive definite, were singular
-          (the source is too small), or were NaN.
+          (the source is too small), or were NaN. The fit of an
+          undersampled source, with a standard deviation smaller than
+          about 0.8 pixels, can collapse to a singular matrix,
+          depending on where its center lies within a pixel.
 
         * 5: The centroid drifted more than ``adaptive_max_shift``
           pixels (15 by default) from its starting position along
@@ -3737,6 +3740,12 @@ class SourceCatalog:
         has the number of iterations completed before it failed, and a
         skipped fit (`adaptive_status` of 2) has 0. See
         `covariance_adaptive` for details about the algorithm.
+
+        A fit that needs hundreds of iterations is sensitive to
+        floating-point rounding. A tiny change in the data or in the
+        starting position can change its number of iterations and, in
+        rare cases, whether it converges. Treat such a fit with
+        caution, even if its `adaptive_status` is 0.
         """
         return self._adaptive_moments_batch['n_iter'].copy()
 
@@ -3865,10 +3874,11 @@ class SourceCatalog:
         Make a model of the adaptive moments Gaussian of each source.
 
         Each model is a `~photutils.psf.GaussianPSF` centered at
-        `centroid_adaptive`, with the full widths at half maximum of
-        its axes given by `semimajor_axis_adaptive` and
-        `semiminor_axis_adaptive`, an orientation of
-        `orientation_adaptive`, and a total flux of `flux_adaptive`.
+        `centroid_adaptive`, with the full widths at half maximum
+        of its axes equal to ``2 sqrt(2 ln 2)`` (about 2.35) times the
+        `semimajor_axis_adaptive` and `semiminor_axis_adaptive`
+        standard deviations, an orientation of `orientation_adaptive`,
+        and a total flux of `flux_adaptive`.
         The model is evaluated at the pixel centers, as the adaptive
         moments are measured. It can be evaluated on a grid of pixel
         coordinates to make a model of the source, and the model

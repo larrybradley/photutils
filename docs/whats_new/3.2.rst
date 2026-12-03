@@ -328,9 +328,9 @@ along with an `~photutils.segmentation.SourceCatalog.adaptive_status`
 code that reports sources that could not be fit. For a
 `~photutils.segmentation.SourceCatalog` ``cat``::
 
-    >>> print(cat.sigma_adaptive[:3])
-    >>> print(cat.e1_adaptive[:3], cat.e2_adaptive[:3])
-    >>> print(cat.adaptive_status[:3])
+    >>> sigma = cat.sigma_adaptive
+    >>> e1, e2 = cat.e1_adaptive, cat.e2_adaptive
+    >>> status = cat.adaptive_status
 
 When a ``detection_catalog`` is input, the fit is made on the
 detection image, and ``flux_adaptive`` and ``flux_adaptive_err`` are

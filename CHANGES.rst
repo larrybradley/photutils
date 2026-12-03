@@ -150,7 +150,7 @@ New Features
     of them and a model image. The new ``adaptive_max_iter``,
     ``adaptive_max_shift``, and ``adaptive_max_moment`` keywords set
     the limits of the fit, which default to the GalSim values and are
-    recorded in the catalog ``meta``. [#2588]
+    recorded in the catalog ``meta``. [#2589]
 
 Bug Fixes
 ^^^^^^^^^

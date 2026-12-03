@@ -991,11 +991,13 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
 
     The failure checks follow GalSim, with one difference. A fit whose
     weighted flux is not positive stops at once with status 3, where
-    GalSim continues the iteration. The pixel sums are also accumulated
-    sequentially rather than pairwise. A fit that needs hundreds of
-    iterations is sensitive to this rounding, so its number of
-    iterations, and in rare cases whether it converges, can differ
-    from GalSim.
+    GalSim continues the iteration. The pixel sums are accumulated in
+    the same pixel order as in GalSim, but the pixel offsets and
+    ``rho**2`` are computed with a different order of operations, so
+    the sums differ from GalSim's by rounding. A fit that needs
+    hundreds of iterations is sensitive to this rounding, so its
+    number of iterations, and in rare cases whether it converges, can
+    differ from GalSim.
 
     Parameters
     ----------
@@ -1360,7 +1362,9 @@ def batch_adaptive_masked_fraction(const real_t[:, ::1] data, *,
     result : 1D ndarray of float64
         The fraction of unusable pixels for each source, with shape
         ``(n_sources,)``. It is NaN where any per-source input is not
-        finite or where the covariance is not positive definite.
+        finite, where the covariance is not positive definite, or where
+        the ellipse holds no pixel center (an ellipse much smaller than
+        a pixel that lies between the pixel centers).
 
     Raises
     ------
