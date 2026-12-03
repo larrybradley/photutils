@@ -153,13 +153,25 @@ def test_catalog_adaptive_matches_driver(scene, method):
 
 def test_catalog_adaptive_mask_method(scene):
     """
-    Test that ``aperture_mask_method`` changes the adaptive moments of
-    the sources with neighbors.
+    Test that ``aperture_mask_method`` changes the adaptive moments and
+    flux of the sources with neighbors, and only of those sources.
+
+    The sources with labels 3 and 4 are a close pair, so each has
+    pixels of the other in its weight window. The weight windows of
+    the other sources hold no neighbor pixels.
     """
-    fluxes = [make_catalog(scene, aperture_mask_method=method).flux_adaptive
-              for method in ('correct', 'mask', 'none')]
-    for i, j in ((0, 1), (0, 2), (1, 2)):
-        assert np.any(np.isfinite(fluxes[i]) & (fluxes[i] != fluxes[j]))
+    cats = [make_catalog(scene, aperture_mask_method=method)
+            for method in ('correct', 'mask', 'none')]
+    has_neighbor = np.isin(cats[0].labels, (3, 4))
+    for name in ('covariance_adaptive', 'centroid_adaptive',
+                 'flux_adaptive'):
+        values = [_value(getattr(cat, name)).reshape(cat.n_labels, -1)
+                  for cat in cats]
+        for value in values:
+            assert np.all(np.isfinite(value))
+        for i, j in ((0, 1), (0, 2), (1, 2)):
+            differs = np.any(values[i] != values[j], axis=1)
+            assert_array_equal(differs, has_neighbor, err_msg=name)
 
 
 def test_catalog_adaptive_accuracy():
