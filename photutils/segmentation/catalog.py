@@ -1049,7 +1049,9 @@ class SourceCatalog:
 
     def _update_meta(self):
         meta_values = {}
-        attrs = ('local_bkg_width', 'aperture_mask_method', 'kron_params')
+        attrs = ('local_bkg_width', 'aperture_mask_method', 'kron_params',
+                 'adaptive_max_iter', 'adaptive_max_shift',
+                 'adaptive_max_moment')
         for attr in attrs:
             meta_values[attr] = getattr(self, attr)
 

@@ -515,6 +515,12 @@ def test_catalog_adaptive_limit_defaults(scene):
     assert cat.adaptive_max_shift == _ADAPTIVE_MAX_SHIFT == 15.0
     assert cat.adaptive_max_moment == _ADAPTIVE_MAX_MOMENT == 8000.0
 
+    # The limits are recorded in the catalog and table metadata
+    for meta in (cat.meta, cat.to_table().meta):
+        assert meta['adaptive_max_iter'] == 400
+        assert meta['adaptive_max_shift'] == 15.0
+        assert meta['adaptive_max_moment'] == 8000.0
+
 
 def test_catalog_adaptive_max_moment():
     """
@@ -624,6 +630,12 @@ def test_catalog_adaptive_limits_detcat_and_slicing(scene):
     for obj in (cat_det, cat, cat[1:4], cat[2], cat_det[[0, 3]]):
         for name, value in limits.items():
             assert getattr(obj, name) == value
+
+        if not obj.isscalar:
+            tbl = obj.to_table(columns=['label', 'sigma_adaptive'])
+            for name, value in limits.items():
+                assert obj.meta[name] == value
+                assert tbl.meta[name] == value
 
     # The fits stop at the limit of the detection catalog
     assert np.any(cat_det.adaptive_status == 1)
