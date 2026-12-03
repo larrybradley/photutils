@@ -849,6 +849,12 @@ API Changes
     underscore (e.g., ``x_centroid``) is now always used before the
     name without it (e.g., ``xcentroid``). [#2566]
 
+  - ``PSFPhotometry`` and ``IterativePSFPhotometry`` now use the
+    ``wcs`` attribute of an ``NDData`` input, which was previously
+    ignored. If that WCS is celestial, the results table includes the
+    ``sky_centroid``, ``sky_centroid_ra_err``, and
+    ``sky_centroid_dec_err`` columns. [#2532]
+
 - ``photutils.segmentation``
 
   - The ``SourceCatalog`` ``eccentricity``, ``elongation``, and

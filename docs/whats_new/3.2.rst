@@ -892,6 +892,19 @@ A catalog with both ``x`` and ``y`` columns and a pair of fitted or
 initial position columns now uses the fitted or initial positions,
 unless the catalog has a ``skycoord`` column.
 
+WCS of NDData Inputs in PSF Photometry
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+`~photutils.psf.PSFPhotometry` and
+`~photutils.psf.IterativePSFPhotometry` now use the ``wcs`` attribute
+of an `~astropy.nddata.NDData` input. If that WCS is celestial, the
+results table includes the ``sky_centroid``, ``sky_centroid_ra_err``,
+and ``sky_centroid_dec_err`` columns. Previously, the ``wcs`` attribute
+was ignored and the table had no sky columns. The ``sky_centroid``
+column is a `~astropy.coordinates.SkyCoord`. To get a table without
+the sky columns, remove them from the results table or input an
+`~astropy.nddata.NDData` object without a ``wcs``.
+
 Isophote Missing Values
 ^^^^^^^^^^^^^^^^^^^^^^^
 
