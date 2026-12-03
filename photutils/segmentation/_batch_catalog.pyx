@@ -492,6 +492,103 @@ def batch_centroid_win(const real_t[:, ::1] data, *,
     return results_arr
 
 
+cdef struct _EllipseWindow:
+    # The center column, the rho**2 limit, and the inverse covariance
+    # terms of the row quadratic
+    double x0
+    double rho2_max
+    double minv_xx
+    double two_minv_xy
+    double minv_yy
+    double inv_2a
+    # The bounding box of the window, not clipped to the image, with
+    # exclusive upper limits
+    double rx0
+    double rx1
+    double ry0
+    double ry1
+
+
+cdef inline bint _ellipse_window(double x0, double y0, double mxx,
+                                 double mxy, double myy, double rho2_max,
+                                 _EllipseWindow *win) noexcept nogil:
+    """
+    Set up the window of the pixel centers with ``rho**2 <= rho2_max``,
+    where ``rho**2 = (x - mu)^T M^-1 (x - mu)``, with center ``mu =
+    (x0, y0)`` and covariance ``M``.
+
+    The window is not clipped to the image. Its rows are ``win.ry0`` to
+    ``win.ry1`` (exclusive), and `_ellipse_row_span` gives the columns
+    of each row. Every function that visits or counts the window pixels
+    takes them from these two functions, so they all use the same
+    pixels.
+
+    Returns
+    -------
+    valid : bint
+        `False` if ``M`` is not positive definite or is NaN. The window
+        is then not set.
+    """
+    cdef double det = mxx * myy - mxy * mxy
+    cdef double hx, hy
+
+    # The negated test is also true for NaN moments
+    if not (det > 0.0 and mxx > 0.0 and myy > 0.0):
+        return False
+
+    win.x0 = x0
+    win.rho2_max = rho2_max
+    win.minv_xx = myy / det
+    win.two_minv_xy = -2.0 * mxy / det
+    win.minv_yy = mxx / det
+    win.inv_2a = 0.5 / win.minv_xx
+    hx = sqrt(rho2_max * mxx)
+    hy = sqrt(rho2_max * myy)
+    win.rx0 = ceil(x0 - hx)
+    win.rx1 = floor(x0 + hx) + 1.0
+    win.ry0 = ceil(y0 - hy)
+    win.ry1 = floor(y0 + hy) + 1.0
+    return True
+
+
+cdef inline bint _ellipse_row_span(const _EllipseWindow *win, double ddy,
+                                   double *bq, double *minv_yy_ddy2,
+                                   double *fxa,
+                                   double *fxb) noexcept nogil:
+    """
+    Find the columns of one row of an ellipse window (see
+    `_ellipse_window`).
+
+    The row is at the offset ``ddy`` from the window center. Its
+    columns are the integer solutions of the quadratic ``rho**2 <=
+    rho2_max`` in the column offset ``ddx``, where ``rho**2 =
+    minv_yy_ddy2 + bq * ddx + minv_xx * ddx**2``. The row terms ``bq``
+    and ``minv_yy_ddy2`` are written for the caller that evaluates
+    ``rho**2``. The first and last columns are written to ``fxa`` and
+    ``fxb`` as whole-number doubles. They are not clipped to the image.
+
+    Returns
+    -------
+    nonempty : bint
+        `False` if the row holds no pixel center. The columns are then
+        not valid.
+    """
+    cdef double disc, sqrt_disc
+
+    bq[0] = win.two_minv_xy * ddy
+    minv_yy_ddy2[0] = win.minv_yy * ddy * ddy
+    disc = (bq[0] * bq[0]
+            - 4.0 * win.minv_xx * (minv_yy_ddy2[0] - win.rho2_max))
+    if disc < 0.0:
+        return False
+    sqrt_disc = sqrt(disc)
+    fxa[0] = fmax(win.rx0,
+                  ceil(win.inv_2a * (-bq[0] - sqrt_disc) + win.x0))
+    fxb[0] = fmin(win.rx1 - 1.0,
+                  floor(win.inv_2a * (-bq[0] + sqrt_disc) + win.x0))
+    return fxa[0] <= fxb[0]
+
+
 cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
                                      const real_t *error,
                                      const unsigned char *mask,
@@ -511,10 +608,10 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
     ``exp(-rho**2 / 2)``, where ``rho**2 = (x - mu)^T M^-1 (x - mu)``,
     with center ``mu = (x0, y0)`` and covariance ``M``. The window
     holds the pixels with ``rho**2 <= rho2_max``, found row by row
-    from the quadratic ``rho**2 = rho2_max`` and clipped to the image.
-    Masked pixels do not contribute, and neighbor-source pixels are
-    excluded or mirror-corrected per ``seg_method``. Each pixel value
-    has ``local_bkg`` subtracted.
+    from the quadratic ``rho**2 = rho2_max`` (see `_ellipse_window`)
+    and clipped to the image. Masked pixels do not contribute, and
+    neighbor-source pixels are excluded or mirror-corrected per
+    ``seg_method``. Each pixel value has ``local_bkg`` subtracted.
 
     The mirror pixel of a neighbor-source pixel may lie anywhere in the
     bounding box of the fit window (``rho**2 <= _ADAPTIVE_RHO2_MAX``),
@@ -547,7 +644,7 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
         The number of contributing pixels.
     """
     cdef Py_ssize_t k
-    cdef double det = mxx * myy - mxy * mxy
+    cdef _EllipseWindow win
 
     for k in range(7):
         sums[k] = 0.0
@@ -555,44 +652,30 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
         var_sum[0] = 0.0
     if clipped != NULL:
         clipped[0] = False
-    # The negated test is also true for NaN moments
-    if not (det > 0.0 and mxx > 0.0 and myy > 0.0):
+    if not _ellipse_window(x0, y0, mxx, mxy, myy, rho2_max, &win):
         for k in range(7):
             sums[k] = NAN
         if error != NULL:
             var_sum[0] = NAN
         return 0
 
-    cdef double minv_xx = myy / det
-    cdef double two_minv_xy = -2.0 * mxy / det
-    cdef double minv_yy = mxx / det
-    cdef double inv_2a = 0.5 / minv_xx
-
-    # The window bounding box, clipped to the image. The clipping is
-    # done in floating point before the casts, so that the casts are
-    # always in range.
-    cdef double hx = sqrt(rho2_max * mxx)
-    cdef double hy = sqrt(rho2_max * myy)
-    cdef double rx0 = ceil(x0 - hx)
-    cdef double rx1 = floor(x0 + hx) + 1.0
-    cdef double ry0 = ceil(y0 - hy)
-    cdef double ry1 = floor(y0 + hy) + 1.0
+    # The rows and columns are clipped to the image in floating point
+    # before the casts, so that the casts are always in range
     if clipped != NULL:
-        clipped[0] = (rx0 < 0.0 or rx1 > nx_data or ry0 < 0.0
-                      or ry1 > ny_data)
-    cdef double fx0 = fmax(0.0, rx0)
-    cdef double fx1 = fmin(<double>nx_data, rx1)
-    cdef double fy0 = fmax(0.0, ry0)
-    cdef double fy1 = fmin(<double>ny_data, ry1)
+        clipped[0] = (win.rx0 < 0.0 or win.rx1 > nx_data or win.ry0 < 0.0
+                      or win.ry1 > ny_data)
+    cdef double fy0 = fmax(0.0, win.ry0)
+    cdef double fy1 = fmin(<double>ny_data, win.ry1)
     # The negated test also rejects an empty window
-    if not (fx0 < fx1 and fy0 < fy1):
+    if not (fmax(0.0, win.rx0) < fmin(<double>nx_data, win.rx1)
+            and fy0 < fy1):
         return 0
     cdef Py_ssize_t iy0 = <Py_ssize_t>fy0
     cdef Py_ssize_t iy1 = <Py_ssize_t>fy1
     # The mirror limits are the bounding box of the fit window, clipped
     # to the image
-    hx = sqrt(_ADAPTIVE_RHO2_MAX * mxx)
-    hy = sqrt(_ADAPTIVE_RHO2_MAX * myy)
+    cdef double hx = sqrt(_ADAPTIVE_RHO2_MAX * mxx)
+    cdef double hy = sqrt(_ADAPTIVE_RHO2_MAX * myy)
     cdef Py_ssize_t mx0 = <Py_ssize_t>fmax(0.0, ceil(x0 - hx))
     cdef Py_ssize_t mx1 = <Py_ssize_t>fmin(<double>nx_data,
                                            floor(x0 + hx) + 1.0)
@@ -606,7 +689,7 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
 
     cdef Py_ssize_t n_pixels = 0
     cdef Py_ssize_t ix, iy, six, siy
-    cdef double ddx, ddy, bq, cq, disc, sqrt_disc, fxa, fxb
+    cdef double ddx, ddy, bq, fxa, fxb
     cdef double minv_yy_ddy2, rho2, weight, wv, wv_dx, wv_dy, werr
     cdef double a_sum = 0.0, bx = 0.0, by = 0.0
     cdef double cxx = 0.0, cxy = 0.0, cyy = 0.0, rho4w = 0.0
@@ -614,15 +697,11 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
 
     for iy in range(iy0, iy1):
         ddy = iy - y0
-        bq = two_minv_xy * ddy
-        minv_yy_ddy2 = minv_yy * ddy * ddy
-        cq = minv_yy_ddy2 - rho2_max
-        disc = bq * bq - 4.0 * minv_xx * cq
-        if disc < 0.0:
+        if not _ellipse_row_span(&win, ddy, &bq, &minv_yy_ddy2, &fxa,
+                                 &fxb):
             continue
-        sqrt_disc = sqrt(disc)
-        fxa = fmax(fx0, ceil(inv_2a * (-bq - sqrt_disc) + x0))
-        fxb = fmin(fx1 - 1.0, floor(inv_2a * (-bq + sqrt_disc) + x0))
+        fxa = fmax(0.0, fxa)
+        fxb = fmin(nx_data - 1.0, fxb)
         if fxa > fxb:
             continue
         for ix in range(<Py_ssize_t>fxa, <Py_ssize_t>fxb + 1):
@@ -637,7 +716,7 @@ cdef Py_ssize_t _adaptive_accumulate(const real_t *data,
                         &six, &siy)):
                 continue
             ddx = ix - x0
-            rho2 = minv_yy_ddy2 + bq * ddx + minv_xx * ddx * ddx
+            rho2 = minv_yy_ddy2 + bq * ddx + win.minv_xx * ddx * ddx
             weight = exp(-0.5 * rho2)
             wv = weight * (data[siy * nx_data + six] - local_bkg)
             wv_dx = wv * ddx
@@ -674,45 +753,28 @@ cdef double _ellipse_pixel_count(double x0, double y0, double mxx,
     elliptical Gaussian with center ``(x0, y0)`` and covariance ``M``,
     without clipping to the image.
 
-    The rows and the per-row ranges are found exactly as in
-    ``_adaptive_accumulate``, so the pixels that it visits are the
-    pixels counted here that lie on the image. Zero is returned if
-    ``M`` is not positive definite.
+    The rows and the columns of each row come from `_ellipse_window`
+    and `_ellipse_row_span`, as in ``_adaptive_accumulate``, so the
+    pixels that it visits are the pixels counted here that lie on the
+    image. Zero is returned if ``M`` is not positive definite.
 
     The rows are not clipped to the image, so the run time grows with
     the square root of ``myy``. The moments must therefore be bounded,
     as those of a fit are by the second moment limit.
     """
-    cdef double det = mxx * myy - mxy * mxy
-    # The negated test is also true for NaN moments
-    if not (det > 0.0 and mxx > 0.0 and myy > 0.0):
+    cdef _EllipseWindow win
+    cdef double ry, bq, minv_yy_ddy2, fxa, fxb
+    cdef double n_pixels = 0.0
+
+    if not _ellipse_window(x0, y0, mxx, mxy, myy, rho2_max, &win):
         return 0.0
 
-    cdef double minv_xx = myy / det
-    cdef double two_minv_xy = -2.0 * mxy / det
-    cdef double minv_yy = mxx / det
-    cdef double inv_2a = 0.5 / minv_xx
-    cdef double hx = sqrt(rho2_max * mxx)
-    cdef double hy = sqrt(rho2_max * myy)
-    cdef double rx0 = ceil(x0 - hx)
-    cdef double rx1 = floor(x0 + hx) + 1.0
-    cdef double ry = ceil(y0 - hy)
-    cdef double ry1 = floor(y0 + hy) + 1.0
-    cdef double n_pixels = 0.0
-    cdef double ddy, bq, disc, sqrt_disc, fxa, fxb
-
-    while ry < ry1:
-        ddy = ry - y0
-        bq = two_minv_xy * ddy
-        disc = bq * bq - 4.0 * minv_xx * (minv_yy * ddy * ddy - rho2_max)
-        ry += 1.0
-        if disc < 0.0:
-            continue
-        sqrt_disc = sqrt(disc)
-        fxa = fmax(rx0, ceil(inv_2a * (-bq - sqrt_disc) + x0))
-        fxb = fmin(rx1 - 1.0, floor(inv_2a * (-bq + sqrt_disc) + x0))
-        if fxa <= fxb:
+    ry = win.ry0
+    while ry < win.ry1:
+        if _ellipse_row_span(&win, ry - y0, &bq, &minv_yy_ddy2, &fxa,
+                             &fxb):
             n_pixels += fxb - fxa + 1.0
+        ry += 1.0
     return n_pixels
 
 
