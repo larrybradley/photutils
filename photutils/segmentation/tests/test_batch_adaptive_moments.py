@@ -556,12 +556,12 @@ def test_forced_flux_no_pixels():
     row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0)[0]
     mask = np.ones(data.shape, dtype=np.uint8)
     flux, flux_err = _flux_and_err(data, row, mask=mask)
-    assert flux == 0.0
+    assert np.isnan(flux)
     assert np.isnan(flux_err)
     flux, flux_err = _flux_and_err(data, row, mask=mask,
                                    error=np.ones(data.shape))
-    assert flux == 0.0
-    assert flux_err == 0.0
+    assert np.isnan(flux)
+    assert np.isnan(flux_err)
 
 
 def _reference_flux_err(error, row, bad):

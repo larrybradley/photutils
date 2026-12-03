@@ -365,6 +365,35 @@ def test_catalog_adaptive_detcat_own_mask():
     assert aperture.a == aperture_det.a
     assert np.isnan(cat.flux_adaptive[0])
     assert cat.masked_fraction_adaptive[0] > 0.3
+
+
+def test_catalog_adaptive_detcat_masked_window():
+    """
+    Test the forced measurements of a source whose weight window is
+    completely masked in this catalog, but whose segment is not.
+
+    The source is a compact core on a broad halo, so the segment is
+    much larger than the weight window of the fit. No pixel
+    contributes to the forced flux, so the flux and its error are NaN.
+    """
+    yy, xx = np.mgrid[0:121, 0:121]
+    r2 = (xx - 60.0)**2 + (yy - 60.0)**2
+    data = 1000.0 * np.exp(-r2 / 4.5) + 2.0 * np.exp(-r2 / 450.0)
+    segm = detect_sources(data, 0.5, n_pixels=5)
+    cat_det = SourceCatalog(data, segm)
+    assert_array_equal(cat_det.adaptive_status, 0)
+
+    mask = r2 <= 100.0
+    assert not np.all(mask[segm.data != 0])
+    error = np.full(data.shape, 0.3)
+    cat = SourceCatalog(data, segm, error=error, mask=mask,
+                        detection_catalog=cat_det)
+    assert_array_equal(cat.adaptive_status, 0)
+    assert cat.masked_fraction_adaptive[0] == 1.0
+    assert np.isnan(cat.flux_adaptive[0])
+    assert np.isnan(cat.flux_adaptive_err[0])
+    assert cat.make_adaptive_models() == [None]
+    assert isinstance(cat.make_adaptive_apertures()[0], EllipticalAperture)
     assert cat.make_adaptive_models() == [None]
 
 

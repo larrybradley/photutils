@@ -3490,8 +3490,10 @@ class SourceCatalog:
         ``detection_catalog`` was input), and the pixel values ``I``
         and the local background are those of this catalog. It is
         local-background subtracted. It is NaN where the fit failed and
-        for a source that is completely masked in this catalog. See
-        `covariance_adaptive` for details about the algorithm.
+        where no pixel of this catalog contributes (e.g., for a source
+        whose weight window is completely masked, where
+        `masked_fraction_adaptive` is 1). See `covariance_adaptive` for
+        details about the algorithm.
         """
         flux = self._adaptive_flux_results[:, 0].copy()
         if self._data_unit is not None:

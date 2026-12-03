@@ -1106,11 +1106,10 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
     result : 2D ndarray of float64
         The forced flux and its error for each source, with shape
         ``(n_sources, 2)`` and columns ``(flux, flux_err)``. The row
-        is NaN where any per-source input is not finite or where the
-        covariance is not positive definite. The flux is not required
-        to be positive, and the flux and its error are zero when no
-        pixel contributes. The error column is NaN if ``error`` is
-        `None`.
+        is NaN where any per-source input is not finite, where the
+        covariance is not positive definite, or where no pixel
+        contributes. The flux is not required to be positive. The
+        error column is NaN if ``error`` is `None`.
 
     Raises
     ------
@@ -1145,21 +1144,25 @@ def batch_adaptive_flux(const real_t[:, ::1] data, *,
         err_ptr = &error[0, 0]
     cdef double sums[7]
     cdef double var_sum = NAN
+    cdef Py_ssize_t n_pixels
 
     cdef Py_ssize_t i
     with nogil:
         for i in range(n_src):
+            flux[i, 0] = NAN
+            flux[i, 1] = NAN
             if not (isfinite(xcen[i]) and isfinite(ycen[i])
                     and isfinite(mxx[i]) and isfinite(myy[i])
                     and isfinite(mxy[i]) and isfinite(local_bkg[i])):
-                flux[i, 0] = NAN
-                flux[i, 1] = NAN
                 continue
-            _adaptive_accumulate(&data[0, 0], err_ptr, &mask[0, 0],
-                                 &segm[0, 0], nx_data, ny_data, labels[i],
-                                 seg_method, local_bkg[i], xcen[i],
-                                 ycen[i], mxx[i], mxy[i], myy[i],
-                                 _ADAPTIVE_RHO2_MAX, sums, &var_sum, NULL)
+            n_pixels = _adaptive_accumulate(
+                &data[0, 0], err_ptr, &mask[0, 0], &segm[0, 0], nx_data,
+                ny_data, labels[i], seg_method, local_bkg[i], xcen[i],
+                ycen[i], mxx[i], mxy[i], myy[i], _ADAPTIVE_RHO2_MAX, sums,
+                &var_sum, NULL)
+            # A flux summed over no pixels is undefined, not zero
+            if n_pixels == 0:
+                continue
             flux[i, 0] = 2.0 * sums[0]
             flux[i, 1] = 2.0 * sqrt(var_sum)
     return flux_arr
