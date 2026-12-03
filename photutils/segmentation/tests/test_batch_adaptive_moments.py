@@ -17,7 +17,8 @@ from photutils.segmentation.catalog import (_ADAPTIVE_MAX_ITER,
                                             _ADAPTIVE_MAX_MOMENT,
                                             _ADAPTIVE_MAX_SHIFT)
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
-                                                       make_catalog)
+                                                       make_catalog,
+                                                       make_gaussian_image)
 
 # GalSim 2.8.5 galsim.hsm.FindAdaptiveMom results for the images made by
 # _make_reference_image, with guess_sig=3.0 and the guess centroid
@@ -55,21 +56,6 @@ GALSIM_REFERENCE = {
 }
 
 
-def _gaussian_image(shape, xcen, ycen, cov, flux):
-    """
-    Make a point-sampled elliptical Gaussian from its covariance matrix.
-    """
-    yy, xx = np.mgrid[0:shape[0], 0:shape[1]].astype(float)
-    dx = xx - xcen
-    dy = yy - ycen
-    cov = np.asarray(cov, dtype=float)
-    icov = np.linalg.inv(cov)
-    rho2 = (icov[0, 0] * dx**2 + 2 * icov[0, 1] * dx * dy
-            + icov[1, 1] * dy**2)
-    norm = flux / (2 * np.pi * np.sqrt(np.linalg.det(cov)))
-    return norm * np.exp(-0.5 * rho2)
-
-
 def _make_reference_image(name):
     """
     Make the GalSim reference images.
@@ -92,8 +78,8 @@ def _make_reference_image(name):
         r = np.sqrt(u**2 + (v / q) ** 2)
         return 50.0 * np.exp(-r / 2.5)
 
-    data = _gaussian_image((64, 64), xcen, ycen,
-                           [[9.0, 2.0], [2.0, 5.0]], 1000.0)
+    data = make_gaussian_image((64, 64), xcen, ycen,
+                               [[9.0, 2.0], [2.0, 5.0]], 1000.0)
     if name == 'noisy':
         data = data + np.random.default_rng(42).normal(0, 0.5, (64, 64))
     return data
@@ -200,8 +186,8 @@ def test_gaussian_recovery():
     rho4, and flux.
     """
     xcen, ycen = 30.3, 33.6
-    data = _gaussian_image((64, 64), xcen, ycen,
-                           [[16.0, 3.0], [3.0, 9.0]], 500.0)
+    data = make_gaussian_image((64, 64), xcen, ycen,
+                               [[16.0, 3.0], [3.0, 9.0]], 500.0)
     row = _fit(data, xcen0=31.0, ycen0=33.0, sigma0=3.0)[0]
     assert row[6] == 0
     assert_allclose(row[2:5], (16.0, 9.0, 3.0), rtol=1e-4)
@@ -220,7 +206,7 @@ def test_rotation():
     shape = (64, 64)
     cov = np.array([[12.0, 2.5], [2.5, 6.0]])
     rot90 = np.array([[0.0, -1.0], [1.0, 0.0]])
-    rows = [_fit(_gaussian_image(shape, 32.0, 32.0, c, 100.0),
+    rows = [_fit(make_gaussian_image(shape, 32.0, 32.0, c, 100.0),
                  xcen0=32.0, ycen0=32.0, sigma0=3.0)[0]
             for c in (cov, rot90 @ cov @ rot90.T)]
     assert rows[0][6] == 0
@@ -234,7 +220,7 @@ def test_rotation():
     angle = np.deg2rad(45.0)
     rot45 = np.array([[np.cos(angle), -np.sin(angle)],
                       [np.sin(angle), np.cos(angle)]])
-    rows = [_fit(_gaussian_image(shape, 32.0, 32.0, c, 100.0),
+    rows = [_fit(make_gaussian_image(shape, 32.0, 32.0, c, 100.0),
                  xcen0=32.0, ycen0=32.0, sigma0=3.0)[0]
             for c in (cov, rot45 @ cov @ rot45.T)]
     e1, e2 = _e1e2(rows[0])
@@ -280,13 +266,13 @@ def _status_case(case):
         'negative': lambda: (-gauss, kwargs),
         'delta': lambda: (delta, {'xcen0': 32.0, 'ycen0': 32.0,
                                   'sigma0': 2.0}),
-        'drift': lambda: (_gaussian_image((128, 128), 10.0, 10.0,
-                                          np.eye(2) * 4.0, 100.0),
+        'drift': lambda: (make_gaussian_image((128, 128), 10.0, 10.0,
+                                              np.eye(2) * 4.0, 100.0),
                           {'xcen0': 60.0, 'ycen0': 60.0, 'sigma0': 20.0}),
         'huge': lambda: (np.ones((1000, 1000)),
                          {'xcen0': 500.0, 'ycen0': 500.0, 'sigma0': 50.0}),
-        'clipped': lambda: (_gaussian_image((64, 64), 3.0, 32.0,
-                                            np.eye(2) * 4.0, 100.0),
+        'clipped': lambda: (make_gaussian_image((64, 64), 3.0, 32.0,
+                                                np.eye(2) * 4.0, 100.0),
                             {'xcen0': 3.0, 'ycen0': 32.0, 'sigma0': 2.0}),
     }
     return cases[case]()
@@ -374,8 +360,8 @@ def test_neighbor_methods():
     values, and the fit matches that of an isolated target.
     """
     shape = (64, 64)
-    target = _gaussian_image(shape, 26.0, 32.0, np.eye(2) * 4.0, 100.0)
-    neighbor = _gaussian_image(shape, 38.0, 32.0, np.eye(2) * 4.0, 100.0)
+    target = make_gaussian_image(shape, 26.0, 32.0, np.eye(2) * 4.0, 100.0)
+    neighbor = make_gaussian_image(shape, 38.0, 32.0, np.eye(2) * 4.0, 100.0)
     segm = np.ones(shape, dtype=np.intp)
     segm[:, 32:] = 2
     kwargs = {'segm': segm, 'labels': (1,), 'xcen0': 26.0,
@@ -401,7 +387,7 @@ def test_edge_sources(seg_method):
     neighbor label boundary at x=20 lies outside the window, so all
     seg_methods give the same row.
     """
-    data = _gaussian_image((64, 64), 1.0, 30.0, np.eye(2) * 4.0, 100.0)
+    data = make_gaussian_image((64, 64), 1.0, 30.0, np.eye(2) * 4.0, 100.0)
     segm = np.ones(data.shape, dtype=np.intp)
     segm[:, 20:] = 2
     row = _fit(data, segm=segm, xcen0=1.0, ycen0=30.0, sigma0=2.0,
@@ -418,7 +404,7 @@ def test_edge_source_neighbor_boundary():
     The label boundary at x=4 lies inside the weight window, so the
     ``'none'`` and ``'correct'`` methods differ.
     """
-    data = _gaussian_image((64, 64), 1.0, 30.0, np.eye(2) * 4.0, 100.0)
+    data = make_gaussian_image((64, 64), 1.0, 30.0, np.eye(2) * 4.0, 100.0)
     segm = np.ones(data.shape, dtype=np.intp)
     segm[:, 4:] = 2
     kwargs = {'segm': segm, 'xcen0': 1.0, 'ycen0': 30.0, 'sigma0': 2.0}
@@ -444,15 +430,15 @@ def _opposite_neighbors_scene():
     shape = (41, 41)
     xcen, ycen, sigma = 20.0, 20.49, 1.5
     yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
-    data = _gaussian_image(shape, xcen, ycen, np.eye(2) * sigma**2, 1000.0)
+    data = make_gaussian_image(shape, xcen, ycen, np.eye(2) * sigma**2, 1000.0)
     segm = np.ones(shape, dtype=np.intp)
     neighbors = ((2, 6.0, 190.0, 2.7), (3, 5.5, 10.0, 2.75))
     for label, distance, angle, boundary in neighbors:
         ux = np.cos(np.deg2rad(angle))
         uy = np.sin(np.deg2rad(angle))
-        data += _gaussian_image(shape, xcen + distance * ux,
-                                ycen + distance * uy, np.eye(2) * 4.0,
-                                1300.0)
+        data += make_gaussian_image(shape, xcen + distance * ux,
+                                    ycen + distance * uy, np.eye(2) * 4.0,
+                                    1300.0)
         segm[(xx - xcen) * ux + (yy - ycen) * uy > boundary] = label
     return data, segm, (xcen, ycen), sigma
 

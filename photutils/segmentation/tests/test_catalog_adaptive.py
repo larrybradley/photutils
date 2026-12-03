@@ -25,7 +25,8 @@ from photutils.segmentation.catalog import (_ADAPTIVE_MAX_ITER,
                                             _ADAPTIVE_MAX_MOMENT,
                                             _ADAPTIVE_MAX_SHIFT)
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
-                                                       make_catalog)
+                                                       make_catalog,
+                                                       make_gaussian_image)
 from photutils.segmentation.utils import make_2dgaussian_kernel
 from photutils.utils._optional_deps import HAS_GWCS, HAS_MATPLOTLIB
 
@@ -49,14 +50,7 @@ def _value(array):
 
 def _gaussian_image(cov, *, shape=(61, 61), center=(30.3, 29.6),
                     flux=1.0e4, pedestal=0.0):
-    yy, xx = np.mgrid[0:shape[0], 0:shape[1]]
-    dx = xx - center[0]
-    dy = yy - center[1]
-    inv = np.linalg.inv(cov)
-    expo = -0.5 * (inv[0, 0] * dx**2 + 2 * inv[0, 1] * dx * dy
-                   + inv[1, 1] * dy**2)
-    norm = flux / (2 * np.pi * np.sqrt(np.linalg.det(cov)))
-    return norm * np.exp(expo) + pedestal
+    return make_gaussian_image(shape, *center, cov, flux) + pedestal
 
 
 def _single_source_catalog(data, **kwargs):
