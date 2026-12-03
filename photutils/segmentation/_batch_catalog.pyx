@@ -599,10 +599,11 @@ cdef inline Py_ssize_t _adaptive_mirror_center(double center,
     size along the axis, so that the cast is always in range. No pixel
     has a mirror pixel on the image for a center outside this range,
     so the clipping does not change which pixels are replaced. The
-    value ``center + 0.5`` is truncated toward zero, as in
-    ``_centroid_win_source``.
+    value ``center + 0.5`` is rounded down, so that a center below
+    -0.5 rounds to a pixel off the image. For a center on the image,
+    this equals the truncation toward zero in ``_centroid_win_source``.
     """
-    return <Py_ssize_t>(fmax(-1.0, fmin(<double>n, center)) + 0.5)
+    return <Py_ssize_t>floor(fmax(-1.0, fmin(<double>n, center)) + 0.5)
 
 
 cdef Py_ssize_t _adaptive_accumulate(const real_t *data,

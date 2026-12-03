@@ -504,6 +504,46 @@ def test_forced_mirror_center():
             assert fractions[0] == fractions[1]
 
 
+@pytest.mark.parametrize('side', ['lower', 'upper'])
+def test_forced_mirror_center_off_image(side):
+    """
+    Test that a mirror center that rounds to a pixel off the image
+    replaces no neighbor pixel.
+
+    The neighbor pixels lie in the image column nearest to the mirror
+    center. A mirror center within half a pixel of that column rounds
+    to it, so the neighbor pixels are replaced. A mirror center farther
+    out rounds to a pixel off the image, so the ``'correct'`` method
+    excludes the neighbor pixels, as the ``'mask'`` method does.
+    """
+    nx = 21
+    data = np.random.default_rng(0).uniform(1.0, 2.0, (21, nx))
+    segm = np.ones(data.shape, dtype=np.intp)
+    if side == 'lower':
+        column = 0
+        on_image = -0.4
+        off_image = (-0.6, -1.0, -5.0, -1.0e6)
+    else:
+        column = nx - 1
+        on_image = nx - 0.6
+        off_image = (nx - 0.4, float(nx), nx + 5.0, 1.0e6)
+    segm[12:, column] = 2
+    row = [abs(column - 1.0), 10.0, 4.0, 4.0, 0.0]
+
+    def measure(xmirror, method):
+        kwargs = {'segm': segm, 'mirror': (xmirror, 10.0),
+                  'seg_method': SEG_METHOD_CODES[method]}
+        return (_flux(data, row, **kwargs),
+                _masked_fraction(data, row, **kwargs))
+
+    masked = measure(on_image, 'mask')
+    corrected = measure(on_image, 'correct')
+    assert corrected[0] != masked[0]
+    assert corrected[1] < masked[1]
+    for xmirror in off_image:
+        assert measure(xmirror, 'correct') == masked
+
+
 def test_local_bkg_nan():
     data = _make_reference_image('gauss')
     row = _fit(data, xcen0=31.7, ycen0=32.4, sigma0=3.0,
