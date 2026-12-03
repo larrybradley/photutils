@@ -25,7 +25,7 @@ from photutils.utils._deprecation import (DeprecatedColumnQTable,
                                           deprecated_renamed_argument)
 from photutils.utils._flags import update_flag_docstring
 from photutils.utils._misc import _get_meta
-from photutils.utils._moments import PSD_RTOL
+from photutils.utils._moments import is_invalid_xy_covariance
 from photutils.utils._overlap import overlap_slices
 from photutils.utils.wcs import pixel_to_sky_errors
 
@@ -1278,8 +1278,7 @@ class PSFResultsAssembler:
         # can have an x-y covariance larger in absolute value than
         # x_err * y_err. Its sky errors are undefined, so they are set
         # to NaN instead of raising an error.
-        with np.errstate(invalid='ignore'):
-            invalid_cov = np.abs(xy_cov) > x_err * y_err * (1.0 + PSD_RTOL)
+        invalid_cov = is_invalid_xy_covariance(x_err, y_err, xy_cov)
         xy_cov = np.where(invalid_cov, np.nan, xy_cov)
 
         ra_err, dec_err = pixel_to_sky_errors(wcs, x_fit, y_fit, x_err,

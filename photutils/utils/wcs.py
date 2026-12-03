@@ -10,7 +10,8 @@ import astropy.units as u
 import numpy as np
 from astropy.utils.exceptions import AstropyUserWarning
 
-from photutils.utils._moments import PSD_RTOL, pixel_to_sky_covariance
+from photutils.utils._moments import (is_invalid_xy_covariance,
+                                      pixel_to_sky_covariance)
 from photutils.utils._wcs_helpers import compute_pixel_to_sky_jacobians
 
 __all__ = ['compute_pixel_area_map', 'compute_pixel_areas',
@@ -399,14 +400,13 @@ def pixel_to_sky_errors(wcs, x, y, x_err, y_err, *, xy_cov=0.0):
         msg = 'x_err and y_err must be nonnegative'
         raise ValueError(msg)
 
-    # Ignore floating-point errors from nonfinite or huge errors, which
-    # give NaN sky errors below. The tolerance allows for the rounding
-    # of an xy_cov computed from a correlation of +1 or -1.
-    with np.errstate(over='ignore', invalid='ignore'):
-        if np.any(np.abs(xy_cov) > x_err * y_err * (1.0 + PSD_RTOL)):
-            msg = 'abs(xy_cov) must not exceed x_err * y_err'
-            raise ValueError(msg)
+    if np.any(is_invalid_xy_covariance(x_err, y_err, xy_cov)):
+        msg = 'abs(xy_cov) must not exceed x_err * y_err'
+        raise ValueError(msg)
 
+    # Ignore floating-point errors from nonfinite or huge errors, which
+    # give NaN sky errors below
+    with np.errstate(over='ignore', invalid='ignore'):
         pixel_covariance = np.empty((x.size, 2, 2))
         pixel_covariance[:, 0, 0] = x_err.ravel()**2
         pixel_covariance[:, 1, 1] = y_err.ravel()**2
