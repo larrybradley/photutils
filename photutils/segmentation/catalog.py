@@ -3239,7 +3239,9 @@ class SourceCatalog:
           iteration extends past the image edge. The window is clipped
           at the edge, so the properties can be biased (for example,
           the centroid is pulled inward and the size is
-          underestimated).
+          underestimated). The window extends to about 5.7 sigma, so
+          the bias is small unless the edge also cuts the 3-sigma
+          ellipse (see `masked_fraction_adaptive`).
 
         The fit failed for the codes 1 through 6, and the other
         adaptive moments properties are then NaN, except for
@@ -3356,9 +3358,12 @@ class SourceCatalog:
         pixels do not contribute. The adaptive moments of sources near
         the image edge or near masked pixels are therefore biased. A
         converged fit whose weight window extends past the image edge
-        has an `adaptive_status` of 7. The `masked_fraction_adaptive`
-        property gives the fraction of the pixels within the 3-sigma
-        ellipse that do not contribute to the fit.
+        has an `adaptive_status` of 7. The window extends to about 5.7
+        sigma, where the weight is 1e-7, so the bias is small unless
+        pixels within the 3-sigma ellipse are lost. The
+        `masked_fraction_adaptive` property gives the fraction of the
+        pixels within the 3-sigma ellipse that do not contribute to the
+        fit.
         """
         return self._covariance_adaptive * u.pix**2
 

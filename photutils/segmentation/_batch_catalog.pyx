@@ -982,13 +982,20 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
     (x - mu)^T M^-1 (x - mu)``, are iterated until the weight matches
     the source. The iteration follows GalSim's ``find_ellipmom_2``
     (``galsim.hsm.FindAdaptiveMom``) step for step, including its step
-    bounds, convergence factor, window cutoff, and failure checks, so
-    the results agree with GalSim to within the convergence tolerance
-    of 1e-6. The weight is truncated at ``rho**2 = -2 ln(1e-7)``
-    (about 32.2) and the window is clipped to the image. A converged
-    source whose final window extends past the image edge has status
-    7. The pixel sums are accumulated sequentially rather than
-    pairwise.
+    bounds, convergence factor, and window cutoff, so the results of
+    a converged fit agree with GalSim to within the convergence
+    tolerance of 1e-6. The weight is truncated at ``rho**2 = -2
+    ln(1e-7)`` (about 32.2) and the window is clipped to the image. A
+    converged source whose final window extends past the image edge
+    has status 7.
+
+    The failure checks follow GalSim, with one difference. A fit whose
+    weighted flux is not positive stops at once with status 3, where
+    GalSim continues the iteration. The pixel sums are also accumulated
+    sequentially rather than pairwise. A fit that needs hundreds of
+    iterations is sensitive to this rounding, so its number of
+    iterations, and in rare cases whether it converges, can differ
+    from GalSim.
 
     Parameters
     ----------

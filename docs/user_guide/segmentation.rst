@@ -959,12 +959,18 @@ not contribute. The adaptive moments of sources near the image edge or
 near masked pixels are therefore biased. For example, the center of
 such a source is pulled inward and its size is underestimated. A
 converged fit whose weight window extends past the image edge has a
-status of 7. Exclude those sources when you need unbiased shapes. The
+status of 7. The window extends to about 5.7 sigma, where the weight
+is 1e-7, so a status of 7 alone indicates only a small loss. For a
+Gaussian source, the size is underestimated by a few parts in 100,000
+when the edge is 3 sigma from the center, by a few tenths of a percent
+at 2 sigma, and by 5 to 8 percent at 1 sigma. The
 `~photutils.segmentation.SourceCatalog.masked_fraction_adaptive`
 property gives the fraction of the pixels within the 3-sigma ellipse
 of the fitted Gaussian that do not contribute to the fit because they
 lie outside the image, are masked, or belong to excluded neighbors.
-Use it to find fits that may be biased by masked pixels.
+Use it to find the fits that are significantly biased by the image
+edge or by masked pixels. A fit with a status of 7 and a masked
+fraction of zero has only a small bias.
 
 The adaptive properties are not default table columns. Here we use
 the deblended segmentation image (``segment_map``) made with
