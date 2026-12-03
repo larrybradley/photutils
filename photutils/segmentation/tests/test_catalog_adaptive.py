@@ -20,6 +20,9 @@ from photutils.segmentation import SourceCatalog, detect_sources
 from photutils.segmentation._batch_catalog import (
     batch_adaptive_flux, batch_adaptive_masked_fraction,
     batch_adaptive_moments)
+from photutils.segmentation.catalog import (_ADAPTIVE_MAX_ITER,
+                                            _ADAPTIVE_MAX_MOMENT,
+                                            _ADAPTIVE_MAX_SHIFT)
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
 from photutils.segmentation.utils import make_2dgaussian_kernel
@@ -82,7 +85,8 @@ def _driver_values(cat):
         arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
         labels=labels, xcen0=x_cen, ycen0=y_cen, sigma0=sigma0,
         local_bkg=local_bkg, skip=skip, seg_method=seg_method,
-        max_iter=400)
+        max_iter=_ADAPTIVE_MAX_ITER, max_shift=_ADAPTIVE_MAX_SHIFT,
+        max_moment=_ADAPTIVE_MAX_MOMENT)
     flux = batch_adaptive_flux(
         arrays['data'], error=arrays['error'], mask=arrays['mask'],
         segm=arrays['segm'],

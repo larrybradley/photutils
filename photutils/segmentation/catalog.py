@@ -90,9 +90,16 @@ _LOCAL_BKG_SCALE = 1.5
 # local background of a source with fewer pixels is zero.
 _LOCAL_BKG_MIN_PIXELS = 10
 
-# The maximum number of iterations of the adaptive moments fit. This
-# is the default ``max_mom2_iter`` of ``galsim.hsm.HSMParams``.
+# The limits of the adaptive moments fit, which are passed to the
+# batch_adaptive_moments kernel. They are the maximum number of
+# iterations, the maximum drift of the center from its starting
+# position along either axis in pixels, and the maximum absolute value
+# of a second moment in pixels**2. These are the default
+# ``max_mom2_iter``, ``max_ashift``, and ``max_amoment`` of
+# ``galsim.hsm.HSMParams``.
 _ADAPTIVE_MAX_ITER = 400
+_ADAPTIVE_MAX_SHIFT = 15.0
+_ADAPTIVE_MAX_MOMENT = 8000.0
 
 # The record of one source in the adaptive moments kernel output, with
 # the fit ``(x, y, mxx, myy, mxy, rho4)``, the status code, and the
@@ -3182,7 +3189,8 @@ class SourceCatalog:
             merge=_concatenate_arrays,
             data=arrays['data'], mask=arrays['mask'], segm=arrays['segm'],
             seg_method=SEG_METHOD_CODES[self.aperture_mask_method],
-            max_iter=_ADAPTIVE_MAX_ITER)
+            max_iter=_ADAPTIVE_MAX_ITER, max_shift=_ADAPTIVE_MAX_SHIFT,
+            max_moment=_ADAPTIVE_MAX_MOMENT)
         result = np.empty(len(status), dtype=_ADAPTIVE_DTYPE)
         result['moments'] = moments
         result['status'] = status

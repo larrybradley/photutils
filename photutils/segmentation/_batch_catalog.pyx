@@ -77,13 +77,13 @@ cdef extern from "math.h" nogil:
 
 # GalSim HSM parameters for the adaptive-moments fit
 # (``galsim.hsm.HSMParams``). The weight is truncated where it falls
-# below one tenth of the convergence threshold.
+# below one tenth of the convergence threshold. The iteration, centroid
+# drift, and second moment limits are arguments of
+# batch_adaptive_moments.
 cdef double _ADAPTIVE_CONV_THRESHOLD = 1.0e-6
 cdef double _ADAPTIVE_RHO2_MAX = -2.0 * log(
     _ADAPTIVE_CONV_THRESHOLD / 10.0)
 cdef double _ADAPTIVE_BOUND_CORRECT = 0.25
-cdef double _ADAPTIVE_MAX_SHIFT = 15.0
-cdef double _ADAPTIVE_MAX_MOMENT = 8000.0
 cdef double _ADAPTIVE_MIN_MOMENT = 1.0e-8
 # The rho**2 limit of the 3-sigma ellipse used for the masked fraction
 cdef double _ADAPTIVE_MASKED_RHO2 = 9.0
@@ -817,7 +817,8 @@ cdef int _adaptive_moments_source(const real_t *data,
                                   Py_ssize_t label, int seg_method,
                                   double local_bkg, double xcen0,
                                   double ycen0, double sigma0,
-                                  int max_iter, double *out,
+                                  int max_iter, double max_shift,
+                                  double max_moment, double *out,
                                   Py_ssize_t *n_iter_out) noexcept nogil:
     """
     Fit the adaptive (elliptical Gaussian-weighted) moments of a single
@@ -916,13 +917,12 @@ cdef int _adaptive_moments_source(const real_t *data,
         rho4 = sums[6] / amp
 
         # Step 8
-        if (fabs(mxx) > _ADAPTIVE_MAX_MOMENT
-                or fabs(mxy) > _ADAPTIVE_MAX_MOMENT
-                or fabs(myy) > _ADAPTIVE_MAX_MOMENT):
+        if (fabs(mxx) > max_moment or fabs(mxy) > max_moment
+                or fabs(myy) > max_moment):
             status = 6
             break
-        if (fabs(x - xcen0) > _ADAPTIVE_MAX_SHIFT
-                or fabs(y - ycen0) > _ADAPTIVE_MAX_SHIFT):
+        if (fabs(x - xcen0) > max_shift
+                or fabs(y - ycen0) > max_shift):
             status = 5
             break
         det = mxx * myy - mxy * mxy
@@ -971,7 +971,8 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
                            const double[::1] sigma0,
                            const double[::1] local_bkg,
                            const unsigned char[::1] skip,
-                           int seg_method, int max_iter):
+                           int seg_method, int max_iter,
+                           double max_shift, double max_moment):
     """
     Compute adaptive (elliptical Gaussian-weighted) moments for many
     sources in one call.
@@ -1046,6 +1047,15 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
     max_iter : int
         The maximum number of iterations.
 
+    max_shift : float
+        The maximum total drift of the center from the starting center
+        along either axis, in pixels.
+
+    max_moment : float
+        The maximum absolute value of a second moment, in pixels**2.
+        It must be finite, because it bounds the size of the weight
+        window.
+
     Returns
     -------
     moments : 2D ndarray of float64
@@ -1070,9 +1080,9 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
           (the source is too small), or is NaN
 
         * 5: a total centroid drift from the starting center larger
-          than 15 pixels
+          than ``max_shift`` pixels
 
-        * 6: a second moment larger than 8000 pixels**2
+        * 6: a second moment larger than ``max_moment`` pixels**2
 
         * 7: converged, but the window bounding box of the final
           iteration extends past the image edge, so the results may be
@@ -1124,7 +1134,8 @@ def batch_adaptive_moments(const real_t[:, ::1] data, *,
             status[i] = _adaptive_moments_source(
                 &data[0, 0], &mask[0, 0], &segm[0, 0], nx_data, ny_data,
                 labels[i], seg_method, local_bkg[i], xcen0[i], ycen0[i],
-                sigma0[i], max_iter, &results[i, 0], &n_iter[i])
+                sigma0[i], max_iter, max_shift, max_moment,
+                &results[i, 0], &n_iter[i])
     return results_arr, status_arr, n_iter_arr
 
 

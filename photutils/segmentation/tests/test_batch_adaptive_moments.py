@@ -13,6 +13,9 @@ from photutils.aperture._segmentation import SEG_METHOD_CODES
 from photutils.segmentation._batch_catalog import (
     batch_adaptive_flux, batch_adaptive_masked_fraction,
     batch_adaptive_moments)
+from photutils.segmentation.catalog import (_ADAPTIVE_MAX_ITER,
+                                            _ADAPTIVE_MAX_MOMENT,
+                                            _ADAPTIVE_MAX_SHIFT)
 from photutils.segmentation.tests._batch_scene import (make_batch_scene,
                                                        make_catalog)
 
@@ -106,7 +109,9 @@ def _stack(result):
 
 
 def _fit(data, *, segm=None, mask=None, labels=(1,), xcen0, ycen0,
-         sigma0, local_bkg=0.0, seg_method=0, max_iter=400):
+         sigma0, local_bkg=0.0, seg_method=0,
+         max_iter=_ADAPTIVE_MAX_ITER, max_shift=_ADAPTIVE_MAX_SHIFT,
+         max_moment=_ADAPTIVE_MAX_MOMENT):
     """
     Run batch_adaptive_moments with C-contiguous inputs and return the
     stacked rows (see _stack).
@@ -129,7 +134,7 @@ def _fit(data, *, segm=None, mask=None, labels=(1,), xcen0, ycen0,
         xcen0=per_source(xcen0), ycen0=per_source(ycen0),
         sigma0=per_source(sigma0), local_bkg=per_source(local_bkg),
         skip=np.zeros(n_sources, dtype=np.uint8), seg_method=seg_method,
-        max_iter=max_iter))
+        max_iter=max_iter, max_shift=max_shift, max_moment=max_moment))
 
 
 def _flux_and_err(data, row, *, error=None, mask=None, segm=None,
@@ -307,6 +312,31 @@ def test_status_codes(case, expected):
         assert row[7] == 0
 
 
+def test_fit_limits():
+    """
+    Test that the iteration, centroid drift, and second moment limits
+    are those input.
+
+    The fit starts 3.7 pixels from the source in ``x``, with a second
+    moment of 2.25 pixels**2, and converges to second moments of up to
+    9 pixels**2.
+    """
+    data = _make_reference_image('gauss')
+    kwargs = {'xcen0': 28.0, 'ycen0': 35.0, 'sigma0': 1.5}
+    row = _fit(data, **kwargs)[0]
+    assert row[6] == 0
+    assert row[7] > 3
+    assert abs(row[0] - 28.0) > 3.0
+    assert row[2] > 8.0
+
+    assert _fit(data, max_iter=3, **kwargs)[0][6] == 1
+    assert _fit(data, max_shift=3.0, **kwargs)[0][6] == 5
+    assert _fit(data, max_moment=8.0, **kwargs)[0][6] == 6
+    for name, value in (('max_iter', int(row[7])), ('max_shift', 4.0),
+                        ('max_moment', 10.0)):
+        assert _fit(data, **{name: value}, **kwargs)[0][6] == 0
+
+
 def test_output_arrays():
     """
     Test the shapes and dtypes of the three output arrays, with one
@@ -319,7 +349,9 @@ def test_output_arrays():
         labels=np.array([1, 1], dtype=np.intp),
         xcen0=np.array([31.7, 31.7]), ycen0=np.array([32.4, 32.4]),
         sigma0=np.array([3.0, 3.0]), local_bkg=np.array([0.0, 0.0]),
-        skip=np.array([0, 1], dtype=np.uint8), seg_method=0, max_iter=400)
+        skip=np.array([0, 1], dtype=np.uint8), seg_method=0,
+        max_iter=_ADAPTIVE_MAX_ITER, max_shift=_ADAPTIVE_MAX_SHIFT,
+        max_moment=_ADAPTIVE_MAX_MOMENT)
     assert moments.shape == (2, 6)
     assert moments.dtype == np.float64
     assert status.shape == (2,)
@@ -542,7 +574,9 @@ def _call_fit(inp, *, seg_method=4):
         inp['data'], mask=inp['mask'], segm=inp['segm'],
         labels=inp['labels'], xcen0=inp['xcen0'], ycen0=inp['ycen0'],
         sigma0=inp['sigma0'], local_bkg=inp['local_bkg'],
-        skip=inp['skip'], seg_method=seg_method, max_iter=400))
+        skip=inp['skip'], seg_method=seg_method,
+        max_iter=_ADAPTIVE_MAX_ITER, max_shift=_ADAPTIVE_MAX_SHIFT,
+        max_moment=_ADAPTIVE_MAX_MOMENT))
 
 
 def _call_flux(inp, fit, *, seg_method=4):
