@@ -290,10 +290,11 @@ standard deviation of 2::
     >>> from photutils.datasets import make_noise_image
     >>> from photutils.psf import CircularGaussianPRF, make_psf_model_image
     >>> psf_model = CircularGaussianPRF(fwhm=3.0)
-    >>> data, true_params = make_psf_model_image(
+    >>> star_data, true_params = make_psf_model_image(
     ...     (201, 201), psf_model, 30, flux=(40, 600), min_separation=15,
     ...     border_size=15, seed=0)
-    >>> data += make_noise_image(data.shape, mean=0.0, stddev=2.0, seed=0)
+    >>> star_data += make_noise_image(star_data.shape, mean=0.0,
+    ...                               stddev=2.0, seed=0)
 
 We define the kernel as a Gaussian with the same FWHM and find the stars
 with a fitted flux that has a S/N of at least 5. The ``error`` input is
@@ -305,7 +306,7 @@ level is estimated from the data::
     >>> from photutils.segmentation import make_2dgaussian_kernel
     >>> kernel = make_2dgaussian_kernel(3.0, size=11)
     >>> finder = MatchedFilterStarFinder(5.0, kernel)
-    >>> sources = finder(data, error=2.0)
+    >>> sources = finder(star_data, error=2.0)
     >>> for col in sources.colnames:
     ...     if col != 'id':
     ...         sources[col].info.format = '%.2f'  # for consistent table output
@@ -330,7 +331,7 @@ stars::
 
     >>> from photutils.detection import DAOStarFinder
     >>> daofind = DAOStarFinder(5.0 * 2.0, fwhm=3.0)
-    >>> len(daofind(data))
+    >>> len(daofind(star_data))
     23
 
 Single-pixel artifacts such as cosmic rays and hot pixels can be
@@ -366,7 +367,7 @@ left out of it with the ``source_mask`` keyword of ``find_stars``::
 
     >>> finder = MatchedFilterStarFinder(5.0, kernel,
     ...                                  error_scale='empirical')
-    >>> sources = finder(data, error=2.0)
+    >>> sources = finder(star_data, error=2.0)
 
 A single factor is appropriate if the noise correlation is the same
 over the image. If it varies over the image, the ``error`` array can
