@@ -1069,6 +1069,55 @@ source:
     ax2.set_title('Zoomed view')
     fig.tight_layout()
 
+The fitted Gaussian of each source is available as a
+`~photutils.psf.GaussianPSF` model from
+`~photutils.segmentation.SourceCatalog.make_adaptive_models`, and
+`~photutils.segmentation.SourceCatalog.make_adaptive_model_image` sums
+the models into an image. The residual image (the data minus the model
+image) shows how well a Gaussian describes each source:
+
+.. doctest-skip::
+
+    >>> model_image = fit_cat.make_adaptive_model_image()
+    >>> residual = data - model_image
+
+.. plot::
+
+    import matplotlib.pyplot as plt
+    from astropy.convolution import convolve
+    from astropy.visualization import simple_norm
+    from photutils.background import Background2D, MedianBackground
+    from photutils.datasets import make_100gaussians_image
+    from photutils.segmentation import (SourceCatalog, SourceFinder,
+                                        make_2dgaussian_kernel)
+
+    data = make_100gaussians_image()
+    bkg_estimator = MedianBackground()
+    bkg = Background2D(data, (50, 50), filter_size=(3, 3),
+                       bkg_estimator=bkg_estimator)
+    data -= bkg.background  # subtract the background
+    threshold = 1.5 * bkg.background_rms
+    kernel = make_2dgaussian_kernel(3.0, size=5)
+    convolved_data = convolve(data, kernel)
+    finder = SourceFinder(n_pixels=10)
+    segment_map = finder(convolved_data, threshold)
+    adaptive_cat = SourceCatalog(data, segment_map,
+                                 convolved_data=convolved_data)
+    good = adaptive_cat.adaptive_status <= 1
+    fit_cat = adaptive_cat.select_labels(adaptive_cat.labels[good])
+    norm = simple_norm(data, 'sqrt', percent=99.5)
+
+    model_image = fit_cat.make_adaptive_model_image()
+    residual = data - model_image
+
+    fig, axes = plt.subplots(nrows=3, figsize=(8, 14))
+    for ax, image, title in zip(axes, (data, model_image, residual),
+                                ('Data', 'Adaptive moments model',
+                                 'Residual (data - model)')):
+        ax.imshow(image, norm=norm, origin='lower')
+        ax.set_title(title)
+    fig.tight_layout()
+
 
 Quality Flags
 -------------

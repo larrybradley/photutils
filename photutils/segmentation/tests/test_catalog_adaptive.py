@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from astropy.convolution import convolve
 from astropy.coordinates import SkyCoord
+from astropy.stats import gaussian_sigma_to_fwhm
 from astropy.table import QTable
 from numpy.testing import assert_allclose, assert_array_equal
 
@@ -15,6 +16,7 @@ from photutils.aperture import EllipticalAperture
 from photutils.aperture._segmentation import SEG_METHOD_CODES
 from photutils.datasets import make_100gaussians_image, make_gwcs, make_wcs
 from photutils.datasets.examples import _DATASETS_DATA_DIR
+from photutils.psf import GaussianPSF
 from photutils.segmentation import SourceCatalog, detect_sources
 from photutils.segmentation._batch_catalog import (
     batch_adaptive_flux, batch_adaptive_masked_fraction,
@@ -502,6 +504,7 @@ def test_catalog_adaptive_detcat_own_mask():
     assert aperture.a == aperture_det.a
     assert np.isnan(cat.flux_adaptive[0])
     assert cat.masked_fraction_adaptive[0] > 0.3
+    assert cat.make_adaptive_models() == [None]
 
 
 def test_catalog_adaptive_detcat_masked_window():
@@ -529,6 +532,7 @@ def test_catalog_adaptive_detcat_masked_window():
     assert cat.masked_fraction_adaptive[0] == 1.0
     assert np.isnan(cat.flux_adaptive[0])
     assert np.isnan(cat.flux_adaptive_err[0])
+    assert cat.make_adaptive_models() == [None]
     assert isinstance(cat.make_adaptive_apertures()[0], EllipticalAperture)
 
 
@@ -555,6 +559,8 @@ def test_catalog_adaptive_not_converged():
             continue
         assert np.all(np.isnan(_value(getattr(cat, name)))), name
     assert cat.make_adaptive_apertures() == [None]
+    assert cat.make_adaptive_models() == [None]
+    assert_array_equal(cat.make_adaptive_model_image(), 0.0)
 
 
 def _elongated_source():
@@ -1101,6 +1107,100 @@ def test_plot_adaptive_apertures(scene):
     segm = detect_sources(data, 0.3, n_pixels=10)
     failed = SourceCatalog(data, segm, mask=segm.data != 0)
     assert failed.plot_adaptive_apertures() == []
+
+
+def _check_adaptive_model(model, cat, index):
+    assert isinstance(model, GaussianPSF)
+    assert_allclose((model.x_0.value, model.y_0.value),
+                    cat.centroid_adaptive[index])
+    assert_allclose(model.x_fwhm.value, gaussian_sigma_to_fwhm
+                    * cat.semimajor_axis_adaptive[index].value)
+    assert_allclose(model.y_fwhm.value, gaussian_sigma_to_fwhm
+                    * cat.semiminor_axis_adaptive[index].value)
+    assert_allclose(model.theta.value, cat.orientation_adaptive[index].value)
+    assert_allclose(model.flux.value, _value(cat.flux_adaptive[index]))
+
+
+def test_make_adaptive_models(scene):
+    cat = make_catalog(scene)
+    models = cat.make_adaptive_models()
+    assert len(models) == cat.n_labels
+    for i, model in enumerate(models):
+        _check_adaptive_model(model, cat, i)
+
+    model = cat[3].make_adaptive_models()
+    _check_adaptive_model(model, cat, 3)
+
+
+def test_adaptive_model_image_recovers_gaussian():
+    """
+    Test that the model image of a noiseless, isolated, elliptical
+    Gaussian source reproduces the data.
+    """
+    cov = np.array([[9.0, 2.0], [2.0, 5.0]])
+    data = _gaussian_image(cov, shape=(61, 61), center=(30.3, 29.6))
+    cat = _single_source_catalog(data)
+    assert cat.adaptive_status == 0
+    image = cat.make_adaptive_model_image()
+    assert image.shape == data.shape
+    assert_allclose(image, data, rtol=0, atol=1e-5 * data.max())
+
+    models = cat.make_adaptive_models()
+    assert len(models) == 1
+    yy, xx = np.mgrid[0:61, 0:61]
+    assert_allclose(models[0](xx, yy), data, rtol=0,
+                    atol=1e-5 * data.max())
+
+    model = cat[0].make_adaptive_models()
+    assert isinstance(model, GaussianPSF)
+    assert_allclose(model(xx, yy), data, rtol=0, atol=1e-5 * data.max())
+
+
+def test_adaptive_model_image_shape_and_edges(scene):
+    cat = make_catalog(scene)
+    image = cat.make_adaptive_model_image()
+    assert image.shape == scene['data'].shape
+    assert np.all(np.isfinite(image))
+    assert np.any(image > 0)
+
+    shape = (100, 120)
+    assert cat.make_adaptive_model_image(shape=shape).shape == shape
+
+    with pytest.raises(TypeError):
+        cat.make_adaptive_model_image((100, 120))
+
+
+def test_adaptive_models_failed_fit():
+    cov = np.array([[4.0, 0.0], [0.0, 4.0]])
+    data = _gaussian_image(cov, shape=(81, 81), center=(40.0, 40.0))
+    segm = detect_sources(data, 0.3, n_pixels=10)
+    cat = SourceCatalog(data, segm, mask=segm.data != 0)
+    assert_array_equal(cat.adaptive_status, 7)
+    assert cat.make_adaptive_models() == [None]
+    image = cat.make_adaptive_model_image()
+    assert image.shape == data.shape
+    assert_array_equal(image, 0.0)
+
+
+def test_adaptive_models_units_detcat(scene):
+    data = scene['data']
+    segm = scene['segm']
+    cat_det = SourceCatalog(data, segm, mask=scene['mask'])
+    cat = SourceCatalog(2 * data * u.Jy, segm, mask=scene['mask'],
+                        detection_catalog=cat_det)
+    for model, model_det in zip(cat.make_adaptive_models(),
+                                cat_det.make_adaptive_models(),
+                                strict=True):
+        assert model.x_fwhm == model_det.x_fwhm
+        assert model.theta == model_det.theta
+        assert model.flux.unit == u.Jy
+        assert_allclose(model.flux.value, 2 * model_det.flux.value,
+                        rtol=1e-12)
+
+    image = cat.make_adaptive_model_image()
+    assert image.unit == u.Jy
+    assert_allclose(image.value, 2 * cat_det.make_adaptive_model_image(),
+                    rtol=1e-12, atol=1e-12)
 
 
 def test_masked_fraction_adaptive():

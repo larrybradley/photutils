@@ -378,7 +378,8 @@ SOURCECATALOG_METHOD_GROUPS = {
     'Flux radius': (
         'flux_radius',),
     'Adaptive moments': (
-        'make_adaptive_apertures', 'plot_adaptive_apertures'),
+        'make_adaptive_apertures', 'plot_adaptive_apertures',
+        'make_adaptive_models', 'make_adaptive_model_image'),
 }
 
 

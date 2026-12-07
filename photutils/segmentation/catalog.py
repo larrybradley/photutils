@@ -13,7 +13,8 @@ from functools import cached_property
 import astropy.units as u
 import numpy as np
 from astropy.coordinates import SkyCoord
-from astropy.stats import gaussian_fwhm_to_sigma
+from astropy.stats import gaussian_fwhm_to_sigma, gaussian_sigma_to_fwhm
+from astropy.table import QTable
 from scipy.ndimage import map_coordinates
 
 from photutils._future_column_names import get_future_column_names
@@ -4198,6 +4199,113 @@ class SourceCatalog:
                 aperture.plot(ax=ax, origin=origin, **kwargs)
                 patches.append(aperture._to_patch(origin=origin, **kwargs))
         return self._make_scalar(patches)
+
+    def _adaptive_model_params(self):
+        """
+        Return the `~photutils.psf.GaussianPSF` parameters of the
+        adaptive moments Gaussian of each source.
+
+        Returns
+        -------
+        params : `~astropy.table.QTable`
+            A table with the ``flux``, ``x_0``, ``y_0``, ``x_fwhm``,
+            ``y_fwhm``, and ``theta`` (in degrees) parameters of each
+            source.
+
+        valid : 1D `~numpy.ndarray` of bool
+            `True` for the sources whose parameters are all finite.
+        """
+        xycen = self._array('centroid_adaptive')
+        flux = self._array('flux_adaptive')
+        # The shape parameters are finite where the centroid is finite
+        valid = np.isfinite(flux) & np.isfinite(xycen[:, 0])
+        params = QTable({
+            'flux': flux,
+            'x_0': xycen[:, 0],
+            'y_0': xycen[:, 1],
+            'x_fwhm': (gaussian_sigma_to_fwhm
+                       * self._array('semimajor_axis_adaptive').value),
+            'y_fwhm': (gaussian_sigma_to_fwhm
+                       * self._array('semiminor_axis_adaptive').value),
+            'theta': self._array('orientation_adaptive').value})
+        return params, valid
+
+    def make_adaptive_models(self):
+        """
+        Make a model of the adaptive moments Gaussian of each source.
+
+        Each model is a `~photutils.psf.GaussianPSF` centered at
+        `centroid_adaptive`, with the full widths at half maximum of
+        its axes equal to ``2 sqrt(2 ln 2)`` (about 2.35) times the
+        `semimajor_axis_adaptive` and `semiminor_axis_adaptive` standard
+        deviations, an orientation of `orientation_adaptive`, and a
+        total flux of `flux_adaptive`.
+
+        The model is evaluated at the pixel centers, as the adaptive
+        moments are measured. It can be evaluated on a grid of
+        pixel coordinates to make a model of the source, and the
+        model subtracted from the data to check the residuals. See
+        `make_adaptive_model_image` for a model image of all of the
+        sources.
+
+        If a ``detection_catalog`` was input to `SourceCatalog`, then
+        the centroid and shape are those of the detection catalog, and
+        the flux is the forced `flux_adaptive` of this catalog.
+
+        Returns
+        -------
+        result : `~photutils.psf.GaussianPSF` or \
+                 list of `~photutils.psf.GaussianPSF`
+            The model for each source. The model will be `None` where
+            the adaptive moments fit failed (see `adaptive_status`)
+            or where `flux_adaptive` is not finite.
+        """
+        # Deferred import: photutils.psf pulls in slow scipy submodules
+        from photutils.psf import GaussianPSF
+
+        params, valid = self._adaptive_model_params()
+        models = []
+        for row, is_valid in zip(params, valid, strict=True):
+            if not is_valid:
+                models.append(None)
+                continue
+            models.append(GaussianPSF(**{name: row[name]
+                                         for name in params.colnames}))
+        return self._make_scalar(models)
+
+    def make_adaptive_model_image(self, *, shape=None):
+        """
+        Make a model image of the adaptive moments Gaussians of the
+        sources.
+
+        The image is the sum of the models from `make_adaptive_models`,
+        evaluated at the pixel centers. The residuals of the fit are
+        the ``data`` minus the model image. Sources where the model
+        is `None` are not included.
+
+        Parameters
+        ----------
+        shape : 2-tuple of int or `None`, optional
+            The shape of the output image. If `None`, the shape of the
+            input ``data`` is used.
+
+        Returns
+        -------
+        result : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+            The model image. It has the units of the input ``data``.
+        """
+        # Deferred import: photutils.datasets and photutils.psf pull
+        # in slow scipy submodules
+        from photutils.datasets import make_model_image
+        from photutils.psf import GaussianPSF
+
+        if shape is None:
+            shape = self._data.shape
+        params, valid = self._adaptive_model_params()
+        image = make_model_image(shape, GaussianPSF(), params[valid])
+        if self._data_unit is not None:
+            image <<= self._data_unit
+        return image
 
     @cached_property
     @use_detcat
