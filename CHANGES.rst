@@ -292,6 +292,12 @@ New Features
     apertures, including the Kron radius, are those of the catalog.
     [#2615]
 
+  - Added ``make_adaptive_models`` and ``make_adaptive_model_image``
+    methods to ``SourceCatalog``. They make a ``GaussianPSF`` model of
+    the adaptive moments Gaussian of each source and a model image of
+    the sources, which can be subtracted from the data to check the
+    residuals. [#XXXX]
+
 - ``photutils.simulation``
 
   - Added a new ``photutils.simulation`` subpackage for making simulated
