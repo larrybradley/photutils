@@ -7,6 +7,14 @@ General
 New Features
 ^^^^^^^^^^^^
 
+- ``photutils.segmentation``
+
+  - Added ``make_adaptive_models`` and ``make_adaptive_model_image``
+    methods to ``SourceCatalog``. They make a ``GaussianPSF`` model of
+    the adaptive moments Gaussian of each source and a model image of
+    the sources, which can be subtracted from the data to check the
+    residuals. [#XXXX]
+
 Bug Fixes
 ^^^^^^^^^
 

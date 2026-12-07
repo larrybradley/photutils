@@ -16,6 +16,23 @@ smaller improvements and bug fixes, which are described in the full
    :depth: 2
 
 
+Adaptive Moments Models
+=======================
+
+The fitted adaptive moments Gaussian of each source is available as
+a `~photutils.psf.GaussianPSF` model from the new
+`~photutils.segmentation.SourceCatalog.make_adaptive_models` method.
+The new `~photutils.segmentation.SourceCatalog.make_adaptive_model_image`
+method sums the models into a model image. The residual image (the
+data minus the model image) shows how well a Gaussian describes each
+source. For a `~photutils.segmentation.SourceCatalog` ``cat``::
+
+    >>> models = cat.make_adaptive_models()
+    >>> residual = data - cat.make_adaptive_model_image()
+
+See :ref:`photutils-segmentation-adaptive-moments` for more details.
+
+
 Dependency Version Updates
 ==========================
 
