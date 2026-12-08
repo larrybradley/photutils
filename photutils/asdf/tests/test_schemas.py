@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 import yaml
 from asdf import get_config, treeutil
+from asdf import schema as asdf_schema
 from asdf.exceptions import ValidationError
 from asdf.testing.helpers import yaml_to_asdf
 from astropy import units as u
@@ -182,6 +183,7 @@ type: object
 
 
 MANIFEST_TAGS = _manifest_tags()
+SCHEMA_URIS = list(dict.fromkeys(MANIFEST_TAGS.values()))
 EXAMPLE_TAGS = _example_tags(MANIFEST_TAGS)
 EXAMPLE_IDS = [f'{uri.rsplit("/", 1)[-1]}-example{index}'
                for uri, index, _ in EXAMPLE_TAGS]
@@ -195,6 +197,31 @@ def test_manifest_schemas_are_registered():
     for tag_uri, schema_uri in MANIFEST_TAGS.items():
         schema = _load_resource(schema_uri)
         assert schema['id'] == schema_uri, tag_uri
+
+
+def _skip_psf_schema_without_asdf_astropy(schema_uri):
+    """
+    Skip the test of a PSF schema if asdf-astropy is not installed.
+
+    The PSF schemas reference the transform schema, which is installed
+    with asdf-astropy.
+    """
+    if '/psf/' in schema_uri and not _ASDF_ASTROPY_INSTALLED:
+        pytest.skip('asdf-astropy is not installed')
+
+
+@pytest.mark.parametrize('schema_uri', SCHEMA_URIS)
+def test_schema_is_valid(schema_uri):
+    """
+    Test that each schema is itself a valid schema.
+
+    The pytest-asdf-plugin schema tests are collected only from the
+    source tree, so they do not run against an installed copy of the
+    package. This test runs in both cases.
+    """
+    _skip_psf_schema_without_asdf_astropy(schema_uri)
+    schema = asdf_schema.load_schema(schema_uri, resolve_references=True)
+    asdf_schema.check_schema(schema)
 
 
 def _check_example_tag(schema_uri, index, tag):
@@ -221,6 +248,24 @@ def test_example_tag_in_manifest(schema_uri, index, tag):
     without validating anything.
     """
     _check_example_tag(schema_uri, index, tag)
+
+
+@pytest.mark.parametrize(('schema_uri', 'index'),
+                         [example[:2] for example in EXAMPLE_TAGS],
+                         ids=EXAMPLE_IDS)
+def test_example_validates(schema_uri, index):
+    """
+    Test that each schema example validates against its schema.
+
+    The pytest-asdf-plugin schema tests are collected only from the
+    source tree, so they do not run against an installed copy of the
+    package. This test runs in both cases.
+    """
+    _skip_psf_schema_without_asdf_astropy(schema_uri)
+    example = list(_iter_examples(_load_resource(schema_uri)))[index]
+    buff = yaml_to_asdf(f'example: {_example_text(example).strip()}')
+    tagged_tree = asdf.util.load_yaml(buff, tagged=True)
+    asdf_schema.validate(tagged_tree, asdf.AsdfFile(), reading=True)
 
 
 @pytest.mark.parametrize(('example_tag', 'match'), [
@@ -616,6 +661,8 @@ def test_oversampling_forms_accepted(stem):
     assert_array_equal(model.oversampling, expected)
 
 
+@pytest.mark.skipif(not _ASDF_ASTROPY_INSTALLED,
+                    reason='asdf-astropy is not installed')
 @pytest.mark.parametrize('stem', list(OTHER_OVERSAMPLING_FORMS))
 def test_float_oversampling_rejected(stem):
     """
@@ -632,6 +679,8 @@ def test_float_oversampling_rejected(stem):
         pass
 
 
+@pytest.mark.skipif(not _ASDF_ASTROPY_INSTALLED,
+                    reason='asdf-astropy is not installed')
 @pytest.mark.parametrize('stem', list(REQUIRED_PSF_PARAMS))
 def test_unknown_psf_property_rejected(stem):
     """
