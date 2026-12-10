@@ -46,15 +46,18 @@ The known effects are:
 
 * The scatter of the normalized median absolute deviation is 1.6 to
   1.7 times the ideal value, which is the price of its robustness.
-  The scatter of the biweight scale is 3 to 5% above the ideal value.
-  Sigma clipping adds 5 to 7% to the scatter of the standard deviation
-  of 100 pixels or more.
+  The scatter of the biweight scale is 3 to 5% above the ideal value,
+  or 6 to 10% with sigma clipping. Sigma clipping adds 5 to 7% to the
+  scatter of the standard deviation of 100 pixels or more.
 
 * The ``background_rms`` map of ``Background2D`` has the bias of its
   estimator for the box size. Its scatter is smaller than that of a
   single box, because the map is interpolated between the boxes. The
   default median filter of the low-resolution map reduces the scatter
   to less than half of that of a single box.
+
+Each check starts with a short guide to its columns and to the values
+that are expected to differ from 1.
 
 Run ``python benchmarks/mc_background_rms.py --help`` to see the
 available options.
@@ -65,7 +68,7 @@ import warnings
 
 import numpy as np
 from astropy.stats import SigmaClip
-from bench_helpers import parse_int_list, print_environment
+from bench_helpers import parse_int_list, print_environment, print_guide
 
 from photutils.background import (Background2D, BiweightScaleBackgroundRMS,
                                   MADStdBackgroundRMS, StdBackgroundRMS)
@@ -146,6 +149,24 @@ def check_estimators(sizes, *, n_real=4000, seed=0):
     print('\n== Background RMS estimators ==')
     print(f'Gaussian noise of sigma {NOISE_SIGMA:g}, {n_real} realizations '
           'per row.')
+    print_guide([
+        ('The mean/true column is the mean estimate divided by the true '
+         'sigma. The ratio column is the scatter of the estimate divided '
+         'by the ideal scatter of the standard deviation of n_pixels '
+         'Gaussian pixels. Neither is 1 for every estimator, by design.'),
+        ('Without clipping, the standard deviation (computed with N in the '
+         'denominator) has a mean/true of about 1 - 3 / (4 N), 0.97 for 25 '
+         'pixels, and a ratio of 1. The normalized median absolute '
+         'deviation is low by a similar amount for a small sample, and its '
+         'ratio is 1.6 to 1.7, which is the price of its robustness. The '
+         'biweight scale is just under 1% high for a large sample, with a '
+         'ratio of 1.03 to 1.05.'),
+        ('Sigma clipping at 3 sigma removes the tails of the noise. It '
+         'lowers the mean/true of the standard deviation by about 1.6% for '
+         'a large sample (4% for 25 pixels) and raises its ratio by 5 to 7% '
+         'for 100 pixels or more. The clipped biweight scale is unbiased '
+         'for a large sample, with a ratio of 1.06 to 1.10.'),
+    ])
     n_dropped = 0
     for clip_label, sigma_clip in make_sigma_clips():
         print(f'{clip_label}:')
@@ -186,6 +207,19 @@ def check_background2d(box_sizes, *, n_real=10, seed=0):
     print('\n== Background2D background_rms map ==')
     print(f'Gaussian noise of sigma {NOISE_SIGMA:g}, {n_real} images of '
           f'shape {IMAGE_SHAPE}, default sigma clipping.')
+    print_guide([
+        ('Background2D clips each box at 3 sigma by default, so the '
+         'mean/true column has the bias of the clipped estimator for '
+         'n_pixels pixels (the box size squared) in the table above. The '
+         'ratio column compares the scatter of the map pixels with the '
+         'ideal scatter of one box. The map is interpolated between the '
+         'boxes, which averages neighboring boxes, so the ratio is below '
+         'the clipped single-box value above (0.93 to 0.96 for the '
+         'standard deviation and the biweight scale, and about 1.5 for the '
+         'normalized median absolute deviation). The default median '
+         'filter of the low-resolution map (filter_size 3) lowers the '
+         'ratio further, to about 0.4 to 0.7.'),
+    ])
     n_dropped = 0
     n_boxes_min = np.inf
     for filter_size in (1, 3):
