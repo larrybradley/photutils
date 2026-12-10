@@ -668,7 +668,12 @@ weight `w` adds `w**2` of its variance and not `w`. On correlated
 noise, the measured limit is several times the independent-pixel
 value and grows with the aperture radius, as predicted. The default
 sigma clipping of the aperture fluxes lowers the measured limit of
-Gaussian noise by about 1.6%.
+Gaussian noise by about 1.5%.
+
+The `ratio` column is therefore not 1 by design. The `meas/pred`
+column, the measured ratio divided by the predicted one, is the
+actual check. It is 1 without clipping and about 0.985 with clipping.
+Each check starts with a short guide to these columns.
 
 ```bash
 python benchmarks/mc_image_depth.py
