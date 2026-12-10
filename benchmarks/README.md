@@ -502,6 +502,12 @@ and 0.42 with `--radius 4 --kernel-fwhm 5`. The windowed, quadratic,
 and adaptive centroid errors are not affected, because those centroids
 are measured on the unconvolved data.
 
+Each table starts with a short guide to its columns. The end-to-end
+tables have an `expected` column, the ratio that a correct error gives
+for the simulated scene. It is 1 except for the isophotal centroid
+with `convolved_data`, where it is computed from the kernel. It does
+not include the effects of the non-default options above.
+
 ```bash
 python benchmarks/mc_catalog_err.py
 python benchmarks/mc_catalog_err.py --which end-to-end --radius 8 --amplitude 40

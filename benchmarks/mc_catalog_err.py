@@ -68,7 +68,10 @@ for the defaults and falls as the kernel gets closer to the size of
 the segment (0.65 with ``--radius 4`` and 0.42 with ``--radius 4
 --kernel-fwhm 5``). SourceExtractor computes its isophotal position
 errors in the same way. A correct error would need the kernel, which
-``SourceCatalog`` is not given. The windowed, quadratic, and adaptive
+``SourceCatalog`` is not given. The ``expected`` column of the table
+gives this ratio, computed from the kernel by linearizing the
+isophotal centroid at the noiseless convolved image. Every other
+expected ratio is 1. The windowed, quadratic, and adaptive
 centroids and the segment and adaptive fluxes are measured on the
 unconvolved data, so their ratios do not change. The Kron aperture is
 defined from the shape measured on the convolved image, so the Kron
@@ -86,7 +89,8 @@ import numpy as np
 from astropy.convolution import convolve
 from astropy.coordinates import SkyCoord
 from astropy.wcs import WCS
-from bench_helpers import print_environment
+from bench_helpers import print_environment, print_guide
+from scipy.signal import fftconvolve
 
 from photutils.datasets import make_gwcs
 from photutils.segmentation import (SegmentationImage, SourceCatalog,
@@ -251,6 +255,13 @@ def check_transport(*, n_draw=400_000, seed=0):
     rng = np.random.default_rng(seed)
 
     print('\n== Covariance transport (reported vs Monte Carlo, arcsec) ==')
+    print_guide([('The East and North columns are the transported errors, '
+                  'each followed by the Monte Carlo scatter of the offsets '
+                  'and their ratio, which should be 1 within the Monte '
+                  'Carlo precision printed below the table. The rho '
+                  'columns are the transported and Monte Carlo East-North '
+                  'correlations, whose difference should be within about '
+                  '3 sigma of zero.')])
     print(f'{"WCS":>14}{"East":>10}{"MC":>10}{"ratio":>8}'
           f'{"North":>10}{"MC":>10}{"ratio":>8}'
           f'{"rho":>8}{"MC":>8}{"diff":>8}')
@@ -344,6 +355,67 @@ def centroid_rows(label, block):
             (f'North {label} (arcsec)', north.std(ddof=1), decerr.mean())]
 
 
+def predict_isophotal_ratios(model, footprint, kernel, cat):
+    """
+    Return the expected ratios of the isophotal centroid rows when the
+    centroid is measured on the convolved image.
+
+    The isophotal centroid is linearized at the noiseless convolved
+    image. Its reported error covariance propagates the ``error``
+    array through the derivatives of the centroid with respect to the
+    convolved pixel values, as if those pixels were independent. Its
+    true error covariance propagates the same unit noise through the
+    derivatives with respect to the unconvolved pixel values, which
+    are the first derivatives correlated with the kernel.
+
+    Parameters
+    ----------
+    model : 2D `~numpy.ndarray`
+        The noiseless image.
+
+    footprint : 2D bool `~numpy.ndarray`
+        The pixels of the segment.
+
+    kernel : `~astropy.convolution.Kernel2D`
+        The convolution kernel.
+
+    cat : `~photutils.segmentation.SourceCatalog`
+        A catalog of the scene, whose WCS transports the covariances
+        to the sky.
+
+    Returns
+    -------
+    ratios : tuple of float
+        The expected ratios of the ``x``, ``y``, East, and North rows.
+    """
+    convolved = convolve(model, kernel)
+
+    # SourceCatalog excludes the nonpositive convolved values from the
+    # moments
+    weights = np.where(footprint & (convolved > 0), convolved, 0.0)
+    yy, xx = np.indices(model.shape)
+    xcen = np.sum(weights * xx) / np.sum(weights)
+    ycen = np.sum(weights * yy) / np.sum(weights)
+
+    # The derivatives of the centroid with respect to the convolved
+    # pixel values, without the common 1 / flux factor, which cancels
+    # in the ratios
+    grads = [np.where(weights > 0, xx - xcen, 0.0),
+             np.where(weights > 0, yy - ycen, 0.0)]
+    kernel_t = kernel.array[::-1, ::-1]
+    true_grads = [fftconvolve(grad, kernel_t, mode='full') for grad in grads]
+    reported_cov = np.array([[np.sum(a * b) for b in grads] for a in grads])
+    true_cov = np.array([[np.sum(a * b) for b in true_grads]
+                         for a in true_grads])
+    pix_ratios = np.sqrt(np.diag(true_cov) / np.diag(reported_cov))
+
+    sky_cov = cat._sky_covariance(np.stack((true_cov, reported_cov)),
+                                  np.array([[xcen, ycen]] * 2))
+    sky_cov = sky_cov.to_value(u.arcsec**2)
+    sky_ratios = np.sqrt(np.diag(sky_cov[0]) / np.diag(sky_cov[1]))
+    return (*pix_ratios, *sky_ratios)
+
+
 def check_end_to_end(*, amplitude=400.0, radius=7.0, kernel_fwhm=None,
                      n_real=4000, seed=0):
     """
@@ -417,17 +489,47 @@ def check_end_to_end(*, amplitude=400.0, radius=7.0, kernel_fwhm=None,
           f'{edge:.1f} sigma, total S/N {snr:.0f}, {n_real} realizations, '
           f'{n_negative / n_real:.1f} negative pixels per realization, '
           f'{n_dropped} realizations with nonfinite values dropped.')
-    print(f'{"quantity":>26}{"MC scatter":>12}{"reported":>12}{"ratio":>8}')
+    guide = [('Each ratio is the Monte Carlo scatter divided by the mean '
+              'reported error. The expected column is the ratio for the '
+              'simulated scene, which is 1 wherever the reported error is '
+              'meant to match the noise. A ratio that differs from its '
+              'expected value by much more than the Monte Carlo precision '
+              'printed below the table points to a problem.')]
+    if kernel is not None:
+        guide.append('The isophotal centroid is measured on the convolved '
+                     'image, but its error is propagated from the error '
+                     'array as if the convolved pixels were independent. '
+                     'The convolution lowers the noise and correlates '
+                     'neighboring pixels, so the reported isophotal errors '
+                     'are too large by design. Their expected ratios are '
+                     'computed from the kernel. A correct error would need '
+                     'the kernel, which SourceCatalog is not given.')
+    guide.append('The expected values do not include the effects of a '
+                 'segment that reaches into the noise (e.g., --radius 8) '
+                 'or of a faint peak (--amplitude 40), which are described '
+                 'in the docstring of this script.')
+    print_guide(guide)
+
+    expected = {}
+    if kernel is not None:
+        expected['isophotal'] = predict_isophotal_ratios(model, footprint,
+                                                         kernel, cat)
     rows = []
     for i, (_, label) in enumerate(CENTROID_KINDS):
-        rows.extend(centroid_rows(label, results[:, 8 * i:8 * (i + 1)]))
+        kind_rows = centroid_rows(label, results[:, 8 * i:8 * (i + 1)])
+        ratios = expected.get(label, (1.0,) * len(kind_rows))
+        rows.extend((*row, ratio)
+                    for row, ratio in zip(kind_rows, ratios, strict=True))
     offset = 8 * len(CENTROID_KINDS)
     for i, (value, _) in enumerate(FLUX_KINDS):
         measured = results[:, offset + 2 * i]
         reported = results[:, offset + 2 * i + 1]
-        rows.append((value, measured.std(ddof=1), reported.mean()))
-    for label, mc, reported in rows:
-        print(f'{label:>26}{mc:12.5f}{reported:12.5f}{mc / reported:8.4f}')
+        rows.append((value, measured.std(ddof=1), reported.mean(), 1.0))
+    print(f'{"quantity":>26}{"MC scatter":>12}{"reported":>12}{"ratio":>8}'
+          f'{"expected":>10}')
+    for label, mc, reported, ratio in rows:
+        print(f'{label:>26}{mc:12.5f}{reported:12.5f}{mc / reported:8.4f}'
+              f'{ratio:10.4f}')
     precision = 1.0 / np.sqrt(2.0 * len(results))
     print(f'Monte Carlo precision of a standard deviation: {precision:.4f}.')
 
