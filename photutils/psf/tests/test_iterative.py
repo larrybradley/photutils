@@ -235,6 +235,36 @@ def test_iterative_psf_photometry_mode_new(test_data):
     assert phot is None
 
 
+def test_iterative_psf_photometry_mode_default(test_data):
+    """
+    Test that the default mode and ``mode=None`` select the 'new' mode.
+    """
+    data, error, _ = test_data
+
+    psf_model = CircularGaussianPRF(flux=1, fwhm=2.7)
+    fit_shape = (5, 5)
+    finder = DAOStarFinder(10.0, 2.0)
+    init_params = QTable()
+    init_params['x'] = [54, 29, 80]
+    init_params['y'] = [8, 26, 29]
+
+    results = []
+    for kwargs in ({}, {'mode': None}, {'mode': 'new'}):
+        psfphot = IterativePSFPhotometry(psf_model, fit_shape, finder=finder,
+                                         aperture_radius=4, **kwargs)
+        assert psfphot.mode == 'new'
+        assert "mode='new'" in repr(psfphot)
+        phot = psfphot(data, error=error, init_params=init_params)
+        assert phot.meta['mode'] == 'new'
+        assert len(psfphot.fit_results) == 2
+        results.append(phot)
+
+    for phot in results[:2]:
+        assert_equal(phot['iter_detected'], results[2]['iter_detected'])
+        for name in ('x_fit', 'y_fit', 'flux_fit', 'flux_err'):
+            assert_equal(phot[name], results[2][name])
+
+
 def test_iterative_psf_photometry_mode_all():
     sources = QTable()
     sources['x_0'] = [50, 45, 55, 27, 22, 77, 82]

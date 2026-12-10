@@ -136,13 +136,14 @@ class IterativePSFPhotometry(_ModelImageMixin):
         The maximum number of PSF-fitting/subtraction iterations to
         perform.
 
-    mode : {'new', 'all'}, optional
+    mode : {'new', 'all'} or `None`, optional
         For the 'new' mode, `PSFPhotometry` is run in each iteration
         only on the new sources detected in the residual image. For the
         'all' mode, `PSFPhotometry` is run in each iteration on all the
         detected sources (from all previous iterations) on the original,
         unsubtracted, data. For the 'all' mode, a source ``grouper``
-        must be input. See the Notes section for more details.
+        must be input. If `None` (default), the 'new' mode is used. See
+        the Notes section for more details.
 
     aperture_radius : float, optional
         The radius of the circular aperture used to estimate the
@@ -305,7 +306,7 @@ class IterativePSFPhotometry(_ModelImageMixin):
                                  until='4.0')
     def __init__(self, psf_model, fit_shape, finder, *, grouper=None,
                  fitter=None, fitter_maxiters=100, xy_bounds=None,
-                 maxiters=3, mode='new', aperture_radius=None,
+                 maxiters=3, mode=None, aperture_radius=None,
                  local_bkg_estimator=None, group_warning_threshold=25,
                  sub_shape=None, n_threads=1, progress_bar=False):
 
@@ -330,6 +331,8 @@ class IterativePSFPhotometry(_ModelImageMixin):
 
         self.maxiters = self._validate_maxiters(maxiters)
 
+        if mode is None:
+            mode = 'new'
         if mode not in ['new', 'all']:
             msg = "mode must be 'new' or 'all'"
             raise ValueError(msg)
