@@ -584,6 +584,37 @@ python benchmarks/mc_aperture_stats_err.py
 python benchmarks/mc_aperture_stats_err.py --which noise --radii 1,2,3 --clip-sigma 2
 ```
 
+## Background RMS calibration (`mc_background_rms.py`)
+
+Monte Carlo calibration of the background RMS estimators (a validation
+script rather than a timing benchmark). The estimators report no
+errors, so the tables give the mean of each estimate over the true
+sigma (the bias) and the scatter of the estimate, next to the ideal
+scatter of the standard deviation of the same number of Gaussian
+pixels, for:
+
+- `StdBackgroundRMS`, `MADStdBackgroundRMS`, and
+  `BiweightScaleBackgroundRMS` on samples of several sizes (`--sizes`),
+  without sigma clipping and with the default clipping at 3 sigma
+- the `background_rms` map of `Background2D` with each estimator, for
+  several box sizes (`--box-sizes`), with the default sigma clipping,
+  without and with the default median filter
+
+Sigma clipping at 3 sigma removes the tails of the noise, so the
+clipped standard deviation of Gaussian noise is about 1.6% low for
+several hundred pixels or more and 4% low for 25 pixels. `Background2D`
+clips by default, so its default `background_rms` map is low by these
+amounts. The clipped biweight scale is unbiased for large samples.
+Without clipping, the standard deviation of 25 pixels is 3% low and
+the biweight scale of a large sample is just under 1% high. The
+scatter of the normalized median absolute deviation is 1.6 to 1.7
+times the ideal value.
+
+```bash
+python benchmarks/mc_background_rms.py
+python benchmarks/mc_background_rms.py --which estimators --sizes 9,49,400
+```
+
 ## Utils (`bench_utils.py`)
 
 Benchmarks for the `photutils.utils` subpackage:
