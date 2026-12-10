@@ -643,6 +643,29 @@ python benchmarks/mc_image_depth.py
 python benchmarks/mc_image_depth.py --which correlated --kernel-fwhm 4 --radii 2,4,8,16
 ```
 
+## Centroid calibration (`mc_centroids.py`)
+
+Monte Carlo calibration of the centroid functions (a validation script
+rather than a timing benchmark). The functions report no errors, so
+the tables give the bias and the scatter of `centroid_com`,
+`centroid_quadratic`, `centroid_1dg`, `centroid_2dg`, and
+`centroid_symmetry` for a circular Gaussian source in white noise, at
+several signal-to-noise ratios (`--snr`) and subpixel positions, next
+to the Cramer-Rao bound of the position.
+
+`centroid_2dg` reaches the bound. The scatter of `centroid_symmetry`
+is 1.05 to 1.3 times the bound, that of `centroid_1dg` is 1.4 to 1.5
+times the bound, and that of `centroid_com` is about 3 times the bound
+for the default 11x11 cutout (`--size`). `centroid_quadratic` reaches
+the bound for a source centered on a pixel, but it is biased toward
+the center of the brightest pixel for other positions, by 0.06 pixels
+for the default source, whatever the signal-to-noise ratio.
+
+```bash
+python benchmarks/mc_centroids.py
+python benchmarks/mc_centroids.py --snr 10,1000 --size 21
+```
+
 ## Utils (`bench_utils.py`)
 
 Benchmarks for the `photutils.utils` subpackage:
