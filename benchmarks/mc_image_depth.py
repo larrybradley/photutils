@@ -12,8 +12,11 @@ for an aperture of radius ``r``.
 The table lists the mean measured flux limit, the expected one, and
 their ratio. The ``predicted`` column is the ratio computed from the
 aperture weights and the correlation of the noise, with no other
-effect, and the last column is the scatter of the flux limit of one
-image over the noise realizations, as a fraction of its mean.
+effect. The ``meas/pred`` column is the measured ratio divided by
+the predicted one, which is the actual check. The last column is the
+scatter of the flux limit of one image over the noise realizations,
+as a fraction of its mean. Each check starts with a short guide to
+these columns.
 
 Two checks are run, each for several aperture radii (``--radii``),
 without sigma clipping and with the default clipping at 3 sigma:
@@ -38,8 +41,8 @@ without sigma clipping and with the default clipping at 3 sigma:
 
 The default sigma clipping of the aperture fluxes removes the tails
 of their distribution, so the measured limit of pure Gaussian noise
-is about 1.6% below the ``predicted`` ratio. Without clipping the
-two agree.
+is about 1.5% below the ``predicted`` ratio (a ``meas/pred`` value of
+about 0.985). Without clipping the two agree.
 
 Run ``python benchmarks/mc_image_depth.py --help`` to see the
 available options.
@@ -50,7 +53,7 @@ import warnings
 
 import numpy as np
 from astropy.stats import SigmaClip
-from bench_helpers import print_environment
+from bench_helpers import print_environment, print_guide
 from scipy.signal import fftconvolve
 
 from photutils.aperture import CircularAperture
@@ -185,12 +188,32 @@ def check_depth(label, radii, *, kernel=None, n_real=200, seed=0):
     if kernel is not None:
         print('Predicted ratio for an aperture much larger than the '
               f'kernel: {np.sum(kernel):.4f}.')
+    if kernel is None:
+        cause = ('A pixel on the edge of the aperture with the exact '
+                 'overlap weight w adds w**2 of its variance and not w, '
+                 'so the ratio is below 1 for a small aperture.')
+    else:
+        cause = ('Neighboring pixels vary together, so the noise in an '
+                 'aperture is larger than the independent-pixel value and '
+                 'the ratio grows with the aperture radius.')
+    print_guide([('The ratio column is the measured flux limit divided by '
+                  'the expected one for independent pixels and the '
+                  f'aperture area, and it is not 1 by design. {cause} The '
+                  'predicted column is the ratio computed from the aperture '
+                  'weights and the noise correlation, and the meas/pred '
+                  'column compares the two. Without clipping, meas/pred '
+                  'should be 1 within the Monte Carlo precision printed '
+                  'below the tables. With clipping, it should be about '
+                  '0.985, because clipping at 3 sigma lowers the standard '
+                  'deviation of the Gaussian aperture fluxes by that '
+                  'factor.')])
     n_dropped = 0
     precision = 0.0
     for clip_label, sigma_clip in clips:
         print(f'{clip_label}:')
         print(f'{"aperture radius":>26}{"measured":>12}{"expected":>12}'
-              f'{"ratio":>8}{"predicted":>11}{"scatter":>9}')
+              f'{"ratio":>8}{"predicted":>11}{"meas/pred":>11}'
+              f'{"scatter":>9}')
         for radius in radii:
             limits = np.empty(n_real)
             for i, (data, depth_seed) in enumerate(
@@ -211,9 +234,10 @@ def check_depth(label, radii, *, kernel=None, n_real=200, seed=0):
             scatter = limits.std(ddof=1) / measured
             precision = max(precision, scatter / np.sqrt(len(limits)))
             expected = N_SIGMA * NOISE_SIGMA * np.sqrt(np.pi) * radius
+            ratio = measured / expected
+            predicted = predict_ratio(radius, kernel)
             print(f'{f"{radius:g} px":>26}{measured:12.4f}{expected:12.4f}'
-                  f'{measured / expected:8.4f}'
-                  f'{predict_ratio(radius, kernel):11.4f}'
+                  f'{ratio:8.4f}{predicted:11.4f}{ratio / predicted:11.4f}'
                   f'{scatter:9.4f}')
     print(f'{n_dropped} realizations with nonfinite values dropped.')
     print(f'Monte Carlo precision of a ratio: {precision:.4f} or better.')
