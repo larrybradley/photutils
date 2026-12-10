@@ -640,7 +640,12 @@ amounts. The clipped biweight scale is unbiased for large samples.
 Without clipping, the standard deviation of 25 pixels is 3% low and
 the biweight scale of a large sample is just under 1% high. The
 scatter of the normalized median absolute deviation is 1.6 to 1.7
-times the ideal value.
+times the ideal value, and that of the clipped biweight scale is 1.06
+to 1.10 times the ideal value. The `background_rms` map scatters less
+than a single box, because it is interpolated between the boxes, and
+the default median filter lowers its scatter further. Each check
+starts with a short guide to its columns and to the values that are
+expected to differ from 1.
 
 ```bash
 python benchmarks/mc_background_rms.py
