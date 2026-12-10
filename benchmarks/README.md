@@ -550,6 +550,40 @@ python benchmarks/mc_psf_err.py --which blended --separation 2,2
 python benchmarks/mc_psf_err.py --which iterative-new --n-real 8000
 ```
 
+## ApertureStats errors (`mc_aperture_stats_err.py`)
+
+Monte Carlo verification of the `ApertureStats` error properties (a
+validation script rather than a timing benchmark). The `mean_err`,
+`median_err`, and `sum_err` values are checked against the scatter of
+`mean`, `median`, and `sum` over many noise realizations of a circular
+aperture, for several radii (`--radii`), with and without sigma
+clipping (`--clip-sigma`), on:
+
+- pure Gaussian noise
+- a Gaussian source centered in each aperture (`--amplitude`)
+
+On pure noise, `mean_err` is a few percent low for an aperture of a
+few pixels, because the sample standard deviation underestimates the
+true one. The `median_err` is a large-sample approximation, and the
+median of a few pixels scatters less than it predicts. Sigma clipping
+lowers the standard deviation of the surviving pixels, so `mean_err`
+and `median_err` are about 3% low for clipping at 3 sigma, and the
+clipped `sum` of a large aperture scatters 1 to 2% more than
+`sum_err`.
+
+With a source in the aperture, `sum_err` still matches the scatter of
+`sum`. The `mean_err` and `median_err` values describe the spread of
+the pixel values within the aperture, which then includes the profile
+of the source, so they are many times larger than the scatter of the
+mean and the median over the noise. With sigma clipping, the brightest
+source pixels are removed in some realizations only, which adds
+scatter to the clipped `sum` that `sum_err` does not include.
+
+```bash
+python benchmarks/mc_aperture_stats_err.py
+python benchmarks/mc_aperture_stats_err.py --which noise --radii 1,2,3 --clip-sigma 2
+```
+
 ## Utils (`bench_utils.py`)
 
 Benchmarks for the `photutils.utils` subpackage:
