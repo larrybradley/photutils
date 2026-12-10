@@ -596,6 +596,15 @@ are then removed in some realizations only. Each removal lowers the
 sum by the value of that pixel, which adds scatter to the clipped
 `sum` that `sum_err` does not include (a ratio of about 1.75).
 
+Each case prints a header that says which ratios are expected to
+differ from 1 and why. Two extra rows remove those effects. The
+`mean (noise only)` row compares the scatter of the mean with
+`sigma / sqrt(N)`. The `sum (fixed clip area)` row, printed with sigma
+clipping, compares the scatter of the sum among realizations with the
+same clipped area with `sum_err`. With the default number of
+realizations, their ratios are within about 2% of 1, so a larger
+departure there points to a real problem.
+
 ```bash
 python benchmarks/mc_aperture_stats_err.py
 python benchmarks/mc_aperture_stats_err.py --which noise --radii 1,2,3 --clip-sigma 2
