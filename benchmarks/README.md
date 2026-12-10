@@ -517,9 +517,37 @@ reports errors that are too small, which shows up as ratios of the
 Monte Carlo scatter to the reported error well above one for the
 blended pair.
 
+The other scenes vary one ingredient of the isolated source at a time
+and also list the bias (the mean fitted value minus the true value):
+
+- `IterativePSFPhotometry` on a blended pair whose fainter source is
+  found only in the second pass, in the `new` and `all` modes
+- no `error` input, where the fitter scales the covariance by the
+  variance of the fit residuals
+- Poisson noise with the `error` array from `calc_total_error`,
+  computed from each noisy image and, for comparison, from the
+  noiseless model image
+- an `ImagePSF` model that samples the same PRF on an oversampled grid
+- a `CircularGaussianPRF` model with a free FWHM, including the
+  covariance between the flux and the FWHM
+- the same fit through `fit_2dgaussian` and `fit_fwhm`
+
+The `new` mode of `IterativePSFPhotometry` fits the bright source
+alone and the faint source alone on the residual image, so each fit
+ignores the other source. Both sources are then biased by several
+times their reported errors, and the scatter of the faint source does not
+match its reported errors. The `all` mode refits both sources as one
+group, which removes the bias and gives ratios close to one. With
+Poisson noise, an `error` array computed from the noisy image gives
+each pixel a weight that depends on its own noise, so the fitted flux
+is biased low and the scatter of every parameter exceeds its reported
+error. An `error` array computed from the noiseless model does not
+show either effect.
+
 ```bash
 python benchmarks/mc_psf_err.py
 python benchmarks/mc_psf_err.py --which blended --separation 2,2
+python benchmarks/mc_psf_err.py --which iterative-new --n-real 8000
 ```
 
 ## Utils (`bench_utils.py`)
