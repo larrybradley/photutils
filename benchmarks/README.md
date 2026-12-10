@@ -557,9 +557,18 @@ match its reported errors. The `all` mode refits both sources as one
 group, which removes the bias and gives ratios close to one. With
 Poisson noise, an `error` array computed from the noisy image gives
 each pixel a weight that depends on its own noise, so the fitted flux
-is biased low and the scatter of every parameter exceeds its reported
-error. An `error` array computed from the noiseless model does not
-show either effect.
+is biased low by about one reported error, the positions by a few
+tenths of theirs, and the scatter of every parameter exceeds its
+reported error. An `error` array computed from the noiseless model
+does not show either effect.
+
+The output starts with a short guide to the table columns, and the
+scenes with expected departures print a note below their header. Each
+row has a `precision` column, the Monte Carlo precision of its ratio,
+which is 2 to 3 times larger for the covariances here than for an
+error.
+Where a bias is shown, the `bias/err` column gives it in units of the
+reported error.
 
 ```bash
 python benchmarks/mc_psf_err.py
