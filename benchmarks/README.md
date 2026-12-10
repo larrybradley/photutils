@@ -586,9 +586,15 @@ With a source in the aperture, `sum_err` still matches the scatter of
 `sum`. The `mean_err` and `median_err` values describe the spread of
 the pixel values within the aperture, which then includes the profile
 of the source, so they are many times larger than the scatter of the
-mean and the median over the noise. With sigma clipping, the brightest
-source pixels are removed in some realizations only, which adds
-scatter to the clipped `sum` that `sum_err` does not include.
+mean and the median over the noise. With sigma clipping, the sum is
+clipped on the pixels of its own footprint. With the default
+`sum_method='exact'`, that is every pixel that overlaps the aperture,
+including faint edge pixels that the mean and the median do not use.
+Those pixels lower the clipping limit of the sum. For a 4-pixel
+radius the limit falls just above the brightest source pixels, which
+are then removed in some realizations only. Each removal lowers the
+sum by the value of that pixel, which adds scatter to the clipped
+`sum` that `sum_err` does not include (a ratio of about 1.75).
 
 ```bash
 python benchmarks/mc_aperture_stats_err.py

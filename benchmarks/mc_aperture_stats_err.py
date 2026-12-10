@@ -33,10 +33,15 @@ Two checks are run:
   deviation of the surviving pixels is smaller than the true one, and
   ``mean_err`` and ``median_err`` are about 3% low for clipping at
   3 sigma (more for a tighter clip). The ``sum_err`` is the
-  quadrature sum of the ``error`` values of the surviving pixels. The
-  clipping limits follow the median of the same pixels, which
-  correlates the removed pixels with the sum, so the clipped ``sum``
-  of a large aperture scatters 1 to 2% more than ``sum_err``.
+  quadrature sum of the ``error`` values of the surviving pixels.
+  The sum is clipped separately from the mean and the median, on the
+  pixels of its own footprint. With the default
+  ``sum_method='exact'``, that footprint is every pixel that overlaps
+  the aperture, which includes edge pixels that the mean and the
+  median do not use. The clipping limits follow the median of the
+  same pixels, which correlates the removed pixels with the sum, so
+  the clipped ``sum`` of a large aperture scatters 1 to 2% more than
+  ``sum_err``.
 
 * a Gaussian source centered in each aperture (``--amplitude``). The
   ``sum_err`` still matches the scatter of ``sum``. The ``mean_err``
@@ -44,10 +49,15 @@ Two checks are run:
   describe the spread of the pixel values within the aperture, which
   now includes the profile of the source, so they are many times
   larger than the scatter of the mean and the median over the noise.
-  With sigma clipping, the brightest source pixels are close to the
-  clipping limit and are removed in some realizations only, which
-  adds scatter to the clipped ``sum`` that ``sum_err`` does not
-  include.
+
+  With sigma clipping, the faint edge pixels of the exact-method
+  footprint of the sum lower its clipping limit. For some radii the
+  limit falls just above the brightest source pixels. With the
+  default options and a 4-pixel radius, the limit is about 20.5 and
+  the peak pixel is 19.7. The brightest pixels are then removed in
+  some realizations only, and each removal lowers the sum by the
+  value of that pixel. This adds scatter to the clipped ``sum`` that
+  ``sum_err`` does not include, so the ratio is about 1.75.
 
 Run ``python benchmarks/mc_aperture_stats_err.py --help`` to see the
 available options.
