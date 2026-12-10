@@ -34,7 +34,11 @@ Two checks are run:
   very sensitive to that. It is 1.16 times the nominal rate for one
   pixel above 3 sigma and 1.4 times the nominal rate for 5 connected
   pixels above 2 sigma. The measured rates agree with the
-  ``at threshold`` column.
+  ``at threshold`` column. The ``sigma`` column is the difference
+  between the measured and the at-threshold number of sources in units
+  of its Poisson standard deviation. At the lowest threshold, the
+  sources of more than 7 pixels make the measured rate of 5 or more
+  pixels a few percent higher than the ``at threshold`` value.
 
 * detection on the noise image convolved with a normalized Gaussian
   kernel (``--kernel-fwhm``), with the threshold computed from the
@@ -46,6 +50,8 @@ Two checks are run:
   ``n_sigma`` is far below the rate without a kernel, so this check
   uses lower thresholds (``--kernel-n-sigma``).
 
+Each check starts with a short guide to its columns.
+
 Run ``python benchmarks/mc_false_detections.py --help`` to see the
 available options.
 """
@@ -56,7 +62,7 @@ from collections import Counter
 
 import numpy as np
 from astropy.convolution import convolve
-from bench_helpers import parse_int_list, print_environment
+from bench_helpers import parse_int_list, print_environment, print_guide
 from scipy.stats import norm
 
 from photutils.segmentation import (detect_sources, detect_threshold,
@@ -207,11 +213,38 @@ def check_false_detections(label, n_sigmas, n_pixels_list, *, kernel=None,
         factor = 1.0 / np.sqrt(np.sum(kernel.array**2))
         print('The threshold in units of the sigma of the convolved image '
               f'is {factor:.2f} times n_sigma.')
+        print_guide([('The convolved pixels are correlated, so no expected '
+                      'rates are given. The table shows how the false '
+                      'detection rate falls with n_sigma and n_pixels for '
+                      'a threshold computed from the unconvolved image, '
+                      'which is a much higher multiple of the sigma of '
+                      'the convolved image.')])
+    else:
+        print_guide([
+            ('The thr/sigma column is the mean threshold that '
+             'detect_threshold returned, in units of the true sigma. It is '
+             'about 1.5% below n_sigma, because detect_threshold estimates '
+             'the noise from the sigma-clipped image. The false detection '
+             'rate is very sensitive to that, so the first ratio column, '
+             'which uses the nominal threshold, is above 1 by design. The '
+             'at threshold column uses the thresholds that were returned, '
+             'and its ratio should be 1. The sigma column is the '
+             'difference between the measured and the at-threshold number '
+             'of sources in units of its Poisson standard deviation, and '
+             'it should be within about 3 of zero. A row with only a few '
+             'sources can have a ratio far from 1 and still be within a '
+             'few sigma.'),
+            (f'The expected values count the sources of up to '
+             f'{MAX_SHAPE_SIZE} pixels. At the lowest threshold, the larger '
+             'sources are a larger share of the sources of 5 or more '
+             'pixels, so the measured rate for n_sigma 1.5 and n_pixels 5 '
+             'is about 6% (or 5 sigma) above the at-threshold value.'),
+        ])
     header = (f'{"n_sigma":>9}{"n_pixels":>10}{"thr/sigma":>11}'
               f'{"n_sources":>11}{"per Mpix":>12}')
     if kernel is None:
         header += (f'{"expected":>12}{"ratio":>8}{"at threshold":>14}'
-                   f'{"ratio":>8}')
+                   f'{"ratio":>8}{"sigma":>8}')
     print(header)
 
     # The thr/sigma column is the mean threshold that detect_threshold
@@ -227,8 +260,14 @@ def check_false_detections(label, n_sigmas, n_pixels_list, *, kernel=None,
                 nominal = expected_rate(n_sigma, n_pixels, perimeters)
                 actual = np.mean(expected_rate(thresholds[:, j], n_pixels,
                                                perimeters))
+                # The deviation of the number of sources from the
+                # at-threshold expectation, in units of its Poisson
+                # standard deviation
+                n_expected = actual * n_megapixels
+                deviation = (n_sources - n_expected) / np.sqrt(n_expected)
                 line += (f'{nominal:12.4g}{measured / nominal:8.3f}'
-                         f'{actual:14.4g}{measured / actual:8.3f}')
+                         f'{actual:14.4g}{measured / actual:8.3f}'
+                         f'{deviation:8.1f}')
             print(line)
     print('Monte Carlo precision of a rate: 1 / sqrt(n_sources).')
 

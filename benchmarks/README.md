@@ -730,7 +730,13 @@ noise by 1.6%. The threshold is low by the same fraction, which
 raises the false detection rate above the nominal one, by a factor of
 1.16 for one pixel above 3 sigma and 1.4 for 5 connected pixels above
 2 sigma. The measured rates agree with the rates expected at the
-thresholds that were used. A normalized kernel lowers the pixel sigma
+thresholds that were used, and the `sigma` column gives the
+difference in units of its Poisson standard deviation, so a row with
+only a few sources can be judged at a glance. At the lowest threshold,
+the sources of more than 7 pixels, which the expected values do not
+count, raise the measured rate of 5 or more pixels by about 6%. Each
+check starts with a short guide to its columns. A normalized kernel
+lowers the pixel sigma
 of the convolved image, so the same threshold is a much higher
 multiple of it and the false detection rate is far lower.
 
