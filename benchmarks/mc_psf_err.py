@@ -51,8 +51,10 @@ the true value:
   ``calc_total_error`` from each noisy image (``poisson``), which is
   how the function is normally used. The weight of a pixel then
   depends on its own noise. A pixel that scattered low gets a smaller
-  error and a larger weight, so the fitted flux is biased low and
-  the scatter of every parameter exceeds its reported error. This is
+  error and a larger weight, so the fitted flux is biased low by
+  about one reported error, the positions are biased by a few tenths
+  of their reported errors, and the scatter of every parameter exceeds
+  its reported error. This is
   a property of weights estimated from the data and not of the fit.
   The ``poisson-model`` scene uses the same noise with the ``error``
   array computed from the noiseless model image, which gives ratios
@@ -70,6 +72,13 @@ the true value:
   only the fitted FWHM, so its scatter is compared with the FWHM
   error reported by ``fit_2dgaussian``.
 
+The output starts with a short guide to the table columns. Each table
+has a ``precision`` column, the Monte Carlo precision of the ratio of
+its row, which is larger for a covariance than for an error. Where a
+bias is shown, the ``bias/err`` column is the bias in units of the
+reported error. The scenes whose ratios or biases are expected to
+differ from the ideal values print a note below their header.
+
 Run ``python benchmarks/mc_psf_err.py --help`` to see the available
 options.
 """
@@ -79,7 +88,7 @@ import warnings
 
 import numpy as np
 from astropy.table import Table
-from bench_helpers import print_environment
+from bench_helpers import print_environment, print_guide
 
 from photutils.detection import DAOStarFinder
 from photutils.psf import (CircularGaussianPRF, GaussianPRF, ImagePSF,
@@ -123,6 +132,53 @@ IMAGE_PSF_SIZE = 25
 
 # The FWHM of the circular Gaussian PRF with a free FWHM
 CIRCULAR_FWHM = 3.0
+
+# The reading guide printed before the first table
+GUIDE = (
+    ('Each ratio is the Monte Carlo scatter (or covariance) divided by '
+     'the mean reported error (or covariance). It should be 1 within '
+     'about 3 times the precision column, which is the Monte Carlo '
+     'precision of that ratio. A covariance ratio is less precise than '
+     'an error ratio, and more so for a weak correlation.'),
+    ('Where they are shown, the bias is the mean fitted value minus the '
+     'true value, and bias/err is the bias in units of the mean '
+     'reported error. With n realizations, bias/err should be within '
+     'about 3 / sqrt(n) of zero (0.05 for 4000 and 0.09 for 1000).'),
+    ('A scene whose ratios or biases are expected to differ from these '
+     'values says so below its header.'),
+)
+
+# The notes printed below the headers of the scenes with known effects
+BLENDED_NOTE = (
+    'The fit_shape regions of the two sources share pixels. The group fit '
+    'must use each shared pixel once. A fit that used it once for each '
+    'source would report errors that are too small, which would show up '
+    'here as ratios well above 1.')
+ITERATIVE_NOTES = {
+    'new': ('Expected to differ. The new mode fits the bright source alone '
+            'and then the faint source alone on the residual image, so the '
+            'bright source absorbs part of the faint one. Both sources are '
+            'biased by several times their reported errors (see bias/err), '
+            'and the scatter of the faint source does not match its '
+            'reported errors. The all mode below removes these effects.'),
+    'all': ('The all mode refits both sources as one group on the original '
+            'data, so the ratios should be close to 1 and the biases '
+            'consistent with zero.'),
+}
+NO_ERROR_NOTE = (
+    'Without an error array, the fitter scales the parameter covariance by '
+    'the variance of the fit residuals. Each reported error then carries '
+    'the scatter of that variance estimate, but the mean reported errors '
+    'still match the Monte Carlo scatter.')
+POISSON_DATA_NOTE = (
+    'Expected to differ. The error array is computed from each noisy '
+    'image, so a pixel that scattered low gets a smaller error and a '
+    'larger weight. The flux is then biased low by about one reported '
+    'error and the positions by a few tenths of their reported errors, '
+    'and the scatter of every parameter exceeds its reported error. '
+    'This is a property of weights estimated from the data and not of the '
+    'fit. The next scene, with the error array computed from the model, '
+    'has ratios close to 1 and no bias.')
 
 
 def make_psf_model():
@@ -248,37 +304,32 @@ def drop_nonfinite(results):
     return results[finite], len(results) - np.count_nonzero(finite)
 
 
-def print_table(rows, n_kept, *, show_bias=False):
+def print_table(rows, *, show_bias=False):
     """
-    Print the comparison table of a scene and the Monte Carlo
-    precision.
+    Print the comparison table of a scene.
 
     Parameters
     ----------
     rows : list of tuple
-        The ``(label, mc, reported, bias)`` values of each row. A
-        ``bias`` of `None` leaves that cell empty.
-
-    n_kept : int
-        The number of realizations behind the table.
+        The ``(label, mc, reported, bias, precision)`` values of each
+        row. A ``bias`` of `None` leaves the bias cells empty.
 
     show_bias : bool, optional
-        Whether to print the bias column.
+        Whether to print the bias columns.
     """
-    header = f'{"quantity":>26}{"MC scatter":>12}{"reported":>12}{"ratio":>8}'
+    header = (f'{"quantity":>26}{"MC scatter":>12}{"reported":>12}'
+              f'{"ratio":>8}{"precision":>11}')
     if show_bias:
-        header += f'{"bias":>12}'
+        header += f'{"bias":>12}{"bias/err":>10}'
     print(header)
-    for label, mc, reported, bias in rows:
+    for label, mc, reported, bias, precision in rows:
         # The covariances are much smaller than the errors
         fmt = '12.2e' if 'cov' in label else '12.5f'
         line = (f'{label:>26}{mc:{fmt}}{reported:{fmt}}'
-                f'{mc / reported:8.4f}')
+                f'{mc / reported:8.4f}{precision:11.4f}')
         if show_bias and bias is not None:
-            line += f'{bias:12.5f}'
+            line += f'{bias:12.5f}{bias / reported:10.3f}'
         print(line)
-    precision = 1.0 / np.sqrt(2.0 * n_kept)
-    print(f'Monte Carlo precision of a standard deviation: {precision:.4f}.')
 
 
 def source_rows(values, prefix, param_names, *, cov_names=None, truth=None):
@@ -308,29 +359,38 @@ def source_rows(values, prefix, param_names, *, cov_names=None, truth=None):
     Returns
     -------
     rows : list of tuple
-        The ``(label, mc, reported, bias)`` values of each row.
+        The ``(label, mc, reported, bias, precision)`` values of each
+        row. The precision is the Monte Carlo precision of the ratio of
+        the row.
     """
     n_params = len(param_names)
+    n_real = len(values)
     rows = []
     for j, name in enumerate(param_names):
         bias = None if truth is None else values[:, j].mean() - truth[j]
         rows.append((f'{prefix} {name}', values[:, j].std(ddof=1),
-                     values[:, n_params + j].mean(), bias))
+                     values[:, n_params + j].mean(), bias,
+                     1.0 / np.sqrt(2.0 * n_real)))
     if cov_names is not None:
         first, second = (param_names.index(name) for name in cov_names)
         # The x-y label is spelled out. The others are abbreviated to
         # fit the column.
         kind = 'covariance' if cov_names == ('x', 'y') else 'cov'
+        # The relative standard error of the sample covariance of two
+        # Gaussian variables is the square root of (1 + rho**2) divided
+        # by (rho**2 n), where rho is their correlation coefficient
+        rho = np.corrcoef(values[:, first], values[:, second])[0, 1]
         rows.append((f'{prefix} {"-".join(cov_names)} {kind}',
                      np.cov(values[:, first], values[:, second])[0, 1],
-                     values[:, -1].mean(), None))
+                     values[:, -1].mean(), None,
+                     np.sqrt((1.0 + rho**2) / (rho**2 * n_real))))
     return rows
 
 
 def check_scene(label, x, y, *, psf_model=None, flux=None,
                 param_names=PARAM_NAMES, cov_names=('x', 'y'),
                 noise='gaussian', error_kind='true', show_bias=False,
-                n_real=4000, seed=0):
+                note=None, n_real=4000, seed=0):
     """
     Compare the reported errors of the sources of one scene with the
     scatter of the fitted values over noise realizations.
@@ -372,7 +432,12 @@ def check_scene(label, x, y, *, psf_model=None, flux=None,
         ``'none'`` no ``error`` is given.
 
     show_bias : bool, optional
-        Whether to print the bias column.
+        Whether to print the bias columns.
+
+    note : str or `None`, optional
+        A note printed below the header of the scene, which explains
+        the ratios or biases that are expected to differ from the
+        ideal values.
 
     n_real : int, optional
         The number of noise realizations.
@@ -435,13 +500,15 @@ def check_scene(label, x, y, *, psf_model=None, flux=None,
           f'fit pixels, noise sigma {NOISE_SIGMA}, {n_real} '
           f'realizations, {n_dropped} realizations with nonfinite '
           'values dropped.')
+    if note is not None:
+        print_guide([note])
     rows = []
     for k in range(n_sources):
         truth = (flux[k], x[k], y[k], CIRCULAR_FWHM)[:n_params]
         rows.extend(source_rows(results[:, k], f'source {k + 1}',
                                 param_names, cov_names=cov_names,
                                 truth=truth))
-    print_table(rows, len(results), show_bias=show_bias)
+    print_table(rows, show_bias=show_bias)
 
 
 def check_iterative(mode, *, n_real=1000, seed=0):
@@ -504,12 +571,13 @@ def check_iterative(mode, *, n_real=1000, seed=0):
           f'realizations, {n_dropped} realizations dropped for nonfinite '
           'values or because the sources were not found in passes one '
           'and two.')
+    print_guide([ITERATIVE_NOTES[mode]])
     rows = []
     for k in range(2):
         truth = (ITERATIVE_FLUXES[k], x[k], y[k])
         rows.extend(source_rows(results[:, k], f'source {k + 1}',
                                 PARAM_NAMES, truth=truth))
-    print_table(rows, len(results), show_bias=True)
+    print_table(rows, show_bias=True)
 
 
 def check_fit_helpers(*, n_real=4000, seed=0):
@@ -556,12 +624,17 @@ def check_fit_helpers(*, n_real=4000, seed=0):
           f'{CIRCULAR_FWHM:g}, fit_shape {FIT_SHAPE}, noise sigma '
           f'{NOISE_SIGMA}, {n_real} realizations, {n_dropped} realizations '
           'with nonfinite values dropped.')
+    print_guide([('The fit_fwhm function returns only the fitted FWHM, '
+                  'so its scatter is compared with the FWHM error that '
+                  'fit_2dgaussian reports. All ratios should be close to '
+                  '1.')])
     truth = (flux, *XY_FIRST, CIRCULAR_FWHM)
     rows = source_rows(results[:, :-1], 'fit_2dgaussian', param_names,
                        truth=truth)
     rows.append(('fit_fwhm fwhm', results[:, -1].std(ddof=1),
-                 results[:, -2].mean(), results[:, -1].mean() - CIRCULAR_FWHM))
-    print_table(rows, len(results), show_bias=True)
+                 results[:, -2].mean(), results[:, -1].mean() - CIRCULAR_FWHM,
+                 1.0 / np.sqrt(2.0 * len(results))))
+    print_table(rows, show_bias=True)
 
 
 def parse_separation(text):
@@ -614,6 +687,8 @@ def main():
 
     print_environment()
     warnings.simplefilter('ignore')
+    print('\n== Reading the tables ==')
+    print_guide(GUIDE)
 
     x0, y0 = XY_FIRST
     scenes = {
@@ -627,7 +702,9 @@ def main():
     }
     for name, (label, x, y) in scenes.items():
         if args.which in ('all', name):
-            check_scene(label, x, y, n_real=args.n_real, seed=args.seed)
+            note = BLENDED_NOTE if name == 'blended' else None
+            check_scene(label, x, y, note=note, n_real=args.n_real,
+                        seed=args.seed)
 
     for mode in ('new', 'all'):
         if args.which in ('all', f'iterative-{mode}'):
@@ -643,9 +720,10 @@ def main():
     poisson_keywords = {'flux': (POISSON_FLUX,), 'noise': 'poisson'}
     variants = {
         'no-error': ('Isolated source with no error input',
-                     {'error_kind': 'none'}),
+                     {'error_kind': 'none', 'note': NO_ERROR_NOTE}),
         'poisson': (f'{poisson_label} and the error from the data',
-                    {**poisson_keywords, 'error_kind': 'data'}),
+                    {**poisson_keywords, 'error_kind': 'data',
+                     'note': POISSON_DATA_NOTE}),
         'poisson-model': (f'{poisson_label} and the error from the model',
                           poisson_keywords),
         'image-psf': (image_psf_label,
