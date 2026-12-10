@@ -666,6 +666,37 @@ python benchmarks/mc_centroids.py
 python benchmarks/mc_centroids.py --snr 10,1000 --size 21
 ```
 
+## False detections (`mc_false_detections.py`)
+
+Monte Carlo calibration of the false detection rate of
+`detect_sources` with a threshold from `detect_threshold` (a
+validation script rather than a timing benchmark). On images of pure
+Gaussian noise, the tables give the number of false detections per
+megapixel against the `n_sigma` of the threshold and the `n_pixels`
+minimum source size, for:
+
+- detection on the noise image itself (`--n-sigma`), next to the
+  number expected for independent Gaussian pixels, which is computed
+  by enumerating the shapes of up to 7 connected pixels
+- detection on the image convolved with a normalized Gaussian kernel
+  (`--kernel-fwhm`), with the threshold computed from the unconvolved
+  image (`--kernel-n-sigma`)
+
+`detect_threshold` estimates the noise from the sigma-clipped image,
+and clipping at 3 sigma lowers the standard deviation of Gaussian
+noise by 1.6%. The threshold is low by the same fraction, which
+raises the false detection rate above the nominal one, by a factor of
+1.16 for one pixel above 3 sigma and 1.4 for 5 connected pixels above
+2 sigma. The measured rates agree with the rates expected at the
+thresholds that were used. A normalized kernel lowers the pixel sigma
+of the convolved image, so the same threshold is a much higher
+multiple of it and the false detection rate is far lower.
+
+```bash
+python benchmarks/mc_false_detections.py
+python benchmarks/mc_false_detections.py --which kernel --kernel-fwhm 2 --kernel-n-sigma 1,1.5,2
+```
+
 ## Utils (`bench_utils.py`)
 
 Benchmarks for the `photutils.utils` subpackage:
