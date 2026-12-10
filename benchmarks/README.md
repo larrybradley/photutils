@@ -701,7 +701,9 @@ times the bound, and that of `centroid_com` is about 3 times the bound
 for the default 11x11 cutout (`--size`). `centroid_quadratic` reaches
 the bound for a source centered on a pixel, but it is biased toward
 the center of the brightest pixel for other positions, by 0.06 pixels
-for the default source, whatever the signal-to-noise ratio.
+for the default source, whatever the signal-to-noise ratio. The table
+starts with a short guide to these typical ratios and to the size of
+a significant bias.
 
 ```bash
 python benchmarks/mc_centroids.py

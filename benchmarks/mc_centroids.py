@@ -54,6 +54,9 @@ The known effects are:
 * ``centroid_symmetry`` uses only the pixels within its ``radius`` of
   the center. Its scatter is 1.05 to 1.3 times the bound.
 
+The table starts with a short guide to the typical ratios of each
+function and to the size of a significant bias.
+
 Run ``python benchmarks/mc_centroids.py --help`` to see the available
 options.
 """
@@ -62,7 +65,7 @@ import argparse
 import warnings
 
 import numpy as np
-from bench_helpers import parse_int_list, print_environment
+from bench_helpers import parse_int_list, print_environment, print_guide
 
 from photutils.centroids import (centroid_1dg, centroid_2dg, centroid_com,
                                  centroid_quadratic, centroid_symmetry)
@@ -153,6 +156,27 @@ def check_centroids(snrs, *, size=11, n_real=1000, seed=0):
     print(f'Gaussian source of sigma {SOURCE_SIGMA:g} px in a {size}x{size} '
           f'cutout, noise sigma {NOISE_SIGMA:g}, {n_real} realizations per '
           'case.')
+    bias_limit = 3.0 / np.sqrt(n_real)
+    print_guide([
+        ('The ratio columns are the scatter divided by the Cramer-Rao '
+         'bound, the smallest scatter that an unbiased centroid can have. '
+         'A ratio of 1 is the best possible, and each function has its own '
+         'typical ratio, which is not a bug. For the default 11x11 cutout, '
+         'the typical ratios are about 1 for centroid_2dg, 1.05 to 1.3 for '
+         'centroid_symmetry, 1.4 to 1.5 for centroid_1dg, and about 3 for '
+         'centroid_com. Those of centroid_1dg and centroid_com grow with '
+         'the cutout size (--size).'),
+        ('centroid_quadratic fits a quadratic polynomial around the '
+         'brightest pixel. It is close to the bound for a source centered '
+         'on a pixel, but it is biased toward the center of the brightest '
+         'pixel for the (0.3, 0.1) offset (by about 0.06 px in x) and '
+         'scatters by about 0.05 px for the (0.5, 0.5) offset, whatever '
+         'the S/N, so its ratios there grow with the S/N. At S/N 20 the '
+         'brightest pixel is sometimes a noise peak, which raises its '
+         'ratios and drops a few fits.'),
+        ('A bias is significant only if it is larger than about '
+         f'{bias_limit:.2f} times the scatter (3 / sqrt({n_real})).'),
+    ])
     for snr in snrs:
         for offset in OFFSETS:
             model, xy_true, bound = make_source(size, offset, snr)
