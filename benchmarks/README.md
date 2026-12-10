@@ -480,6 +480,8 @@ validation script rather than a timing benchmark):
   fluxes, checked against the scatter of the measured values over many
   noise realizations of a Gaussian source on a sheared, anisotropic
   WCS
+- the same end-to-end check with each image also convolved with a
+  Gaussian kernel (`--kernel-fwhm`) and given as `convolved_data`
 
 `SourceCatalog` zeroes negative data values within a segment before
 computing moments, so a segment that extends into wings below the
@@ -492,9 +494,18 @@ only a few tens of sigma above the noise (`--amplitude 40`). The Kron
 flux scatter also includes the variation of the measured Kron
 aperture, which the reported error does not propagate.
 
+With `convolved_data`, the isophotal centroid is measured on the
+convolved image, but its error is propagated from the `error` array as
+if the convolved pixels were independent, so it is too large. The
+ratio of the scatter to the reported error is 0.80 for the defaults
+and 0.42 with `--radius 4 --kernel-fwhm 5`. The windowed, quadratic,
+and adaptive centroid errors are not affected, because those centroids
+are measured on the unconvolved data.
+
 ```bash
 python benchmarks/mc_catalog_err.py
 python benchmarks/mc_catalog_err.py --which end-to-end --radius 8 --amplitude 40
+python benchmarks/mc_catalog_err.py --which convolved --radius 4 --kernel-fwhm 5
 ```
 
 ## PSF photometry errors (`mc_psf_err.py`)

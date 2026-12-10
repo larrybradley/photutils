@@ -7,7 +7,7 @@ This is a validation script rather than a timing benchmark. It checks
 every reported error of ``SourceCatalog`` against the scatter of the
 measured quantity over many noise realizations.
 
-Two checks are run:
+Three checks are run:
 
 * the covariance transport alone: pixel positions are drawn from a
   known pixel covariance, converted with the high-level WCS interface,
@@ -24,6 +24,11 @@ Two checks are run:
   is compared with the mean reported error for the isophotal,
   windowed, quadratic, and adaptive centroids in pixel and sky
   coordinates, and for the segment, Kron, and adaptive fluxes.
+
+* end to end with ``convolved_data``: the same simulation, with each
+  image also convolved with a Gaussian kernel (``--kernel-fwhm``) and
+  given as the ``convolved_data`` input, as in the usual detection
+  workflow.
 
 The end-to-end check is sensitive to the handling of negative pixels.
 ``SourceCatalog`` zeroes negative data values within a segment before
@@ -54,6 +59,21 @@ They agree at the default amplitude and at ``--amplitude 20``. With a
 the weight fixed, like the Kron apertures of a detection catalog, so
 it does not include the noise of the detection image.
 
+With ``convolved_data``, the isophotal centroid is measured on the
+convolved image, but its error is still propagated from the ``error``
+array as if the pixels of the convolved image were independent. The
+convolution reduces the noise and correlates neighboring pixels, so
+the reported isophotal centroid errors are too large. The ratio is 0.80
+for the defaults and falls as the kernel gets closer to the size of
+the segment (0.65 with ``--radius 4`` and 0.42 with ``--radius 4
+--kernel-fwhm 5``). SourceExtractor computes its isophotal position
+errors in the same way. A correct error would need the kernel, which
+``SourceCatalog`` is not given. The windowed, quadratic, and adaptive
+centroids and the segment and adaptive fluxes are measured on the
+unconvolved data, so their ratios do not change. The Kron aperture is
+defined from the shape measured on the convolved image, so the Kron
+flux and its error change together.
+
 Run ``python benchmarks/mc_catalog_err.py --help`` to see the
 available options.
 """
@@ -63,12 +83,14 @@ import warnings
 
 import astropy.units as u
 import numpy as np
+from astropy.convolution import convolve
 from astropy.coordinates import SkyCoord
 from astropy.wcs import WCS
 from bench_helpers import print_environment
 
 from photutils.datasets import make_gwcs
-from photutils.segmentation import SegmentationImage, SourceCatalog
+from photutils.segmentation import (SegmentationImage, SourceCatalog,
+                                    make_2dgaussian_kernel)
 from photutils.utils._optional_deps import HAS_GWCS
 
 ARCSEC_PER_RAD = 3600.0 * np.degrees(1)
@@ -322,7 +344,8 @@ def centroid_rows(label, block):
             (f'North {label} (arcsec)', north.std(ddof=1), decerr.mean())]
 
 
-def check_end_to_end(*, amplitude=400.0, radius=7.0, n_real=4000, seed=0):
+def check_end_to_end(*, amplitude=400.0, radius=7.0, kernel_fwhm=None,
+                     n_real=4000, seed=0):
     """
     Compare every reported error with the scatter of the measured
     values over noise realizations.
@@ -334,6 +357,11 @@ def check_end_to_end(*, amplitude=400.0, radius=7.0, n_real=4000, seed=0):
 
     radius : float, optional
         The radius of the fixed circular segment in pixels.
+
+    kernel_fwhm : float or `None`, optional
+        The FWHM in pixels of the Gaussian kernel that each image is
+        convolved with to make the ``convolved_data`` input. If `None`,
+        no ``convolved_data`` is given.
 
     n_real : int, optional
         The number of noise realizations.
@@ -352,6 +380,14 @@ def check_end_to_end(*, amplitude=400.0, radius=7.0, n_real=4000, seed=0):
     segm = SegmentationImage(footprint.astype(int))
     error = np.ones(shape)
     edge = amplitude * np.exp(-radius**2 / (2.0 * sigma_src**2))
+    if kernel_fwhm is None:
+        kernel = None
+        title = 'End to end (SourceCatalog on noisy images)'
+    else:
+        size = 2 * int(np.ceil(kernel_fwhm)) - 1
+        kernel = make_2dgaussian_kernel(kernel_fwhm, size=size)
+        title = ('End to end with convolved_data (Gaussian kernel of FWHM '
+                 f'{kernel_fwhm:g} px, {size}x{size})')
 
     rng = np.random.default_rng(seed)
     n_cols = 8 * len(CENTROID_KINDS) + 2 * len(FLUX_KINDS)
@@ -360,7 +396,9 @@ def check_end_to_end(*, amplitude=400.0, radius=7.0, n_real=4000, seed=0):
     for i in range(n_real):
         data = model + rng.normal(0.0, 1.0, shape)
         n_negative += np.count_nonzero(data[footprint] < 0)
-        cat = SourceCatalog(data, segm, error=error, wcs=wcs)
+        convolved_data = None if kernel is None else convolve(data, kernel)
+        cat = SourceCatalog(data, segm, convolved_data=convolved_data,
+                            error=error, wcs=wcs)
         results[i] = measure(cat)
 
     # Realizations with a nonfinite value (e.g., a windowed or
@@ -373,7 +411,7 @@ def check_end_to_end(*, amplitude=400.0, radius=7.0, n_real=4000, seed=0):
     flux = model[footprint].sum()
     snr = flux / np.sqrt(footprint.sum())
 
-    print('\n== End to end (SourceCatalog on noisy images) ==')
+    print(f'\n== {title} ==')
     print(f'Gaussian sigma {sigma_src} px, segment radius {radius:g} px '
           f'({footprint.sum()} px), model at the segment edge '
           f'{edge:.1f} sigma, total S/N {snr:.0f}, {n_real} realizations, '
@@ -411,14 +449,19 @@ def main():
     parser.add_argument('--radius', type=float, default=7.0,
                         help='radius of the fixed circular segment in '
                              'pixels (default: %(default)s)')
+    parser.add_argument('--kernel-fwhm', type=float, default=3.0,
+                        help='FWHM in pixels of the Gaussian kernel of '
+                             'the check with convolved_data '
+                             '(default: %(default)s)')
     parser.add_argument('--n-real', type=int, default=4000,
-                        help='number of noise realizations in the end '
+                        help='number of noise realizations in each end '
                              'to end check (default: %(default)s)')
     parser.add_argument('--seed', type=int, default=0,
                         help='random number generator seed '
                              '(default: %(default)s)')
     parser.add_argument('--which', default='all',
-                        choices=['all', 'transport', 'end-to-end'],
+                        choices=['all', 'transport', 'end-to-end',
+                                 'convolved'],
                         help='which check to run (default: %(default)s)')
     args = parser.parse_args()
 
@@ -430,6 +473,10 @@ def main():
     if args.which in ('all', 'end-to-end'):
         check_end_to_end(amplitude=args.amplitude, radius=args.radius,
                          n_real=args.n_real, seed=args.seed)
+    if args.which in ('all', 'convolved'):
+        check_end_to_end(amplitude=args.amplitude, radius=args.radius,
+                         kernel_fwhm=args.kernel_fwhm, n_real=args.n_real,
+                         seed=args.seed)
 
 
 if __name__ == '__main__':
