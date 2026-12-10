@@ -615,6 +615,34 @@ python benchmarks/mc_background_rms.py
 python benchmarks/mc_background_rms.py --which estimators --sizes 9,49,400
 ```
 
+## Image depth (`mc_image_depth.py`)
+
+Monte Carlo verification of the `ImageDepth` flux limit (a validation
+script rather than a timing benchmark). On pure noise images of known
+pixel sigma, the measured flux limit is compared with the value
+expected for the aperture area if the pixels are independent, for
+several aperture radii (`--radii`), without sigma clipping and with
+the default clipping, on:
+
+- white Gaussian noise
+- spatially correlated noise, made by convolving white noise with a
+  Gaussian kernel (`--kernel-fwhm`) and scaled to the same pixel sigma
+
+The table also lists the ratio predicted from the exact aperture
+weights and the correlation of the noise. On white noise, the measured
+limit is below the expected one for a small aperture (12% for a radius
+of 1.5 pixels), because a pixel on the edge of the aperture with a
+weight `w` adds `w**2` of its variance and not `w`. On correlated
+noise, the measured limit is several times the independent-pixel
+value and grows with the aperture radius, as predicted. The default
+sigma clipping of the aperture fluxes lowers the measured limit of
+Gaussian noise by about 1.6%.
+
+```bash
+python benchmarks/mc_image_depth.py
+python benchmarks/mc_image_depth.py --which correlated --kernel-fwhm 4 --radii 2,4,8,16
+```
+
 ## Utils (`bench_utils.py`)
 
 Benchmarks for the `photutils.utils` subpackage:
