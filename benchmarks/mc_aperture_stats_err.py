@@ -79,12 +79,11 @@ available options.
 """
 
 import argparse
-import textwrap
 import warnings
 
 import numpy as np
 from astropy.stats import SigmaClip
-from bench_helpers import print_environment
+from bench_helpers import print_environment, print_guide
 
 from photutils.aperture import ApertureStats, CircularAperture
 
@@ -286,8 +285,7 @@ def check_errors(label, radii, *, clip_sigma=3.0, amplitude=0.0,
                  'their ratios should be within about 2% of 1. The rest '
                  'comes from the clipping limits, which follow the noise '
                  'of the clipped pixels.')
-    for paragraph in guide:
-        print(textwrap.fill(paragraph, width=79))
+    print_guide(guide)
 
     n_kept_min = n_real
     for radius in radii:
