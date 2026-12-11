@@ -613,6 +613,37 @@ class TestGradient:
             else:
                 assert sample.gradient_rel_err < 0.2
 
+    @pytest.mark.parametrize(('outer', 'modulation', 'expected'),
+                             [('drop', 10.0, -5.10),
+                              ('drop', 0.0, -0.101),
+                              ('rise', 10.0, -0.0832)])
+    def test_meaningful_without_reference(self, outer, modulation,
+                                          expected):
+        """
+        Test which measured gradients are meaningful without a reference
+        gradient.
+
+        The profile is shallow out to a radius of 23 pixels, so the
+        gradient at 10% outside the ellipse is small. An azimuthal
+        modulation makes it smaller than its error, and the gradient is
+        then measured again 20% outside the ellipse, beyond which the
+        profile drops or rises. A rising profile gives no negative
+        gradient there, and the first gradient is kept.
+        """
+        yy, xx = np.mgrid[0:101, 0:101]
+        radius = np.hypot(xx - 50, yy - 50)
+        theta = np.arctan2(yy - 50, xx - 50)
+        slope = -20.0 if outer == 'drop' else 20.0
+        profile = np.where(radius < 23.0, 100.0 - 0.1 * (radius - 20.0),
+                           99.7 + slope * (radius - 23.0))
+        data = profile + modulation * np.cos(6.0 * theta)
+
+        sample = EllipseSample(data, 20.0, x_center=50.0, y_center=50.0,
+                               ellipticity=0.0)
+        sample.update()
+        assert_allclose(sample.gradient, expected, rtol=0.05)
+        assert sample.gradient_err is not None
+
     def test_update_repeated(self):
         """
         Test that a repeated update does not change the gradient.

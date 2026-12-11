@@ -899,10 +899,15 @@ class EllipseSample:
         relative error. The reference is the gradient from the last
         update of this sample.
         `~photutils.isophote.Ellipse.fit_isophote` sets it to the
-        gradient of its previous iteration. If there is
-        no reference, the first estimate plus its error is used. If
-        neither estimate is meaningful, the gradient is set to 0.8
-        times the reference and its error is set to `None`.
+        gradient of its previous iteration. If neither estimate is
+        meaningful, the gradient is set to 0.8 times the reference and
+        its error is set to `None`.
+
+        If there is no reference, a meaningful gradient is negative and
+        steeper than its error. If the first estimate is not, the
+        second one is used if it is negative. If neither estimate is
+        negative, the gradient is set to 0.8 times the first estimate
+        plus its error, and its error is set to `None`.
 
         The intensity and the gradient are computed only if the
         sample values changed since the last call.
@@ -975,26 +980,34 @@ class EllipseSample:
         gradient, gradient_err = self._get_gradient(_GRADIENT_RADIUS)
 
         # Check for meaningful gradient. If no meaningful gradient, try
-        # another sample, this time using larger radius. If no previous
-        # estimate is available as the reference, guess it by adding
-        # the error to the current gradient.
-        previous_gradient = self._reference_gradient
-        if not previous_gradient:
-            previous_gradient = gradient + gradient_err
-
+        # another sample, this time using larger radius. Without a
+        # reference, a negative first estimate is kept if the second
+        # one is not negative.
+        reference = self._reference_gradient or None
+        fallback_gradient = (reference if reference is not None
+                             else gradient + gradient_err)
         if not self._is_meaningful_gradient(gradient, gradient_err,
-                                            previous_gradient):
-            gradient, gradient_err = self._get_gradient(
+                                            reference):
+            retry_gradient, retry_err = self._get_gradient(
                 _GRADIENT_RADIUS_RETRY)
+            if (reference is not None or not gradient < 0.0
+                    or retry_gradient < 0.0):
+                gradient, gradient_err = retry_gradient, retry_err
 
         # If still no meaningful gradient can be measured, use the
         # reference, slightly shallower. The factor of 0.8 comes from
         # the STSDAS ellipse task, where the reference can also be the
         # gradient of the previous isophote (see the isophote user
-        # guide). The gradient error is meaningless in this case.
-        if not self._is_meaningful_gradient(gradient, gradient_err,
-                                            previous_gradient):
-            gradient = previous_gradient * 0.8
+        # guide). Without a reference, a negative gradient is kept,
+        # and the first estimate plus its error is used otherwise. The
+        # gradient error is meaningless in this case.
+        if reference is None:
+            is_meaningful = not gradient >= 0.0
+        else:
+            is_meaningful = self._is_meaningful_gradient(
+                gradient, gradient_err, reference)
+        if not is_meaningful:
+            gradient = fallback_gradient * 0.8
             gradient_err = None
 
         self.gradient = gradient
@@ -1016,6 +1029,10 @@ class EllipseSample:
         first of these two alternatives. With only that one, a single
         gradient that is much steeper than the following ones would
         make them not meaningful for several iterations.
+
+        If ``reference`` is `None`, a meaningful gradient is negative
+        and steeper than its error. The STSDAS task uses a fixed
+        reference of -0.05 instead.
         """
         # The isophote intensity must decrease outward. A gradient of
         # exactly zero can occur with the nearest-neighbor integrator
@@ -1024,6 +1041,12 @@ class EllipseSample:
         # correctors.
         if gradient >= 0.0:
             return False
+
+        # A gradient that is consistent with zero would give the
+        # harmonic amplitudes and the geometry errors a large and very
+        # uncertain scale. A NaN gradient is kept, as below.
+        if reference is None:
+            return not gradient > -gradient_err
 
         # This is true only for a negative reference. The gradient is
         # then shallower than a third of the reference.

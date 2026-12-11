@@ -1385,14 +1385,18 @@ In this context, a meaningful gradient is negative and is either
 steeper than one third of a reference gradient or measured with a
 relative error smaller than 20%. The reference is the gradient of the
 previous iteration of the fit of the same isophote. If no reference is
-available, which is the case for the first iteration of each
-isophote, the reference is the current gradient plus its error, so
-any negative gradient is meaningful.
+available, which is the case for the first iteration of each isophote
+and for :meth:`~photutils.isophote.Ellipse.measure_isophotes`, a
+meaningful gradient is negative and steeper than its error. A gradient
+that is consistent with zero would make the harmonic amplitudes and
+the geometry errors, which are divided by it, very large.
 
 If still no meaningful gradient can be measured, the algorithm uses
 the reference gradient multiplied by a factor of 0.8, which makes it
 shallower. The current gradient error then cannot be computed and is
-NaN.
+NaN. Without a reference, the first gradient is kept if the second one
+is not negative, and the first gradient plus its error takes the place
+of the reference if neither one is negative.
 
 The factor of 0.8 is roughly what is expected between two isophotes
 from semimajor-axis geometrical-sampling steps of 10% to 20% and a de

@@ -331,6 +331,16 @@ Bug Fixes
     have one data point per sector, and up to 10% for small ellipses.
     [#XXXX]
 
+  - Fixed the local radial gradient of an isophote that is measured
+    without a previous gradient, i.e., by
+    ``Ellipse.measure_isophotes`` and in the first iteration of each
+    isophote fit. A gradient that was consistent with zero was
+    accepted, which could make the harmonic amplitudes and the
+    geometry errors very large. Such a gradient is now measured again
+    on an ellipse with a 20% larger semimajor axis length, as is done
+    for a gradient that is not meaningful compared with the previous
+    one. [#XXXX]
+
   - Fixed the sampling of the isophotes. The ``'bilinear'`` mode
     extrapolated the values before the first pixel center, and the
     ``'nearest_neighbor'`` mode sampled the wrong pixel for half of
