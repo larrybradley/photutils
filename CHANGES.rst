@@ -1000,6 +1000,13 @@ API Changes
     deprecated. It now emits a ``PhotutilsDeprecationWarning`` and will
     raise an error in version 4.0. [#2603]
 
+  - A ``wcs`` attribute of an ``NDData`` input to ``PSFPhotometry``
+    or ``IterativePSFPhotometry`` that is not a two-dimensional
+    celestial WCS (e.g., the WCS of a long-slit spectrum) is
+    deprecated. It now emits a ``PhotutilsDeprecationWarning`` and is
+    ignored, as before, so the results table has no sky columns. It
+    will raise an error in version 4.0. [#2604]
+
 - ``photutils.segmentation``
 
   - The ``SourceCatalog`` ``eccentricity``, ``elongation``, and
