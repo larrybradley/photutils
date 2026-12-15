@@ -60,9 +60,12 @@ class StarFinderBase(metaclass=abc.ABCMeta):
         ----------
         data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
                 `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
-            The 2D image array. If ``data`` is a `~numpy.ma.MaskedArray`
-            or an `~astropy.utils.masked.Masked` array, its mask is
-            combined with the input ``mask``.
+            The 2D image array. Nonfinite values (NaN and inf) are
+            automatically masked, and an
+            `~astropy.utils.exceptions.AstropyUserWarning` is emitted
+            if any of them is not already masked. If ``data`` is a
+            `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+            array, its mask is combined with the input ``mask``.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
@@ -194,9 +197,12 @@ class StarFinderBase(metaclass=abc.ABCMeta):
         ----------
         data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
                 `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
-            The 2D image array. If ``data`` is a `~numpy.ma.MaskedArray`
-            or an `~astropy.utils.masked.Masked` array, its mask is
-            combined with the input ``mask``.
+            The 2D image array. Nonfinite values (NaN and inf) are
+            automatically masked, and an
+            `~astropy.utils.exceptions.AstropyUserWarning` is emitted
+            if any of them is not already masked. If ``data`` is a
+            `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
+            array, its mask is combined with the input ``mask``.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
@@ -1028,6 +1034,51 @@ def _validate_xycoords_bounds(xycoords, shape):
         msg = ('xycoords must be within the bounds of the input data '
                f'with shape {tuple(shape)}')
         raise ValueError(msg)
+
+
+def _mask_nonfinite_data(data, mask):
+    """
+    Mask the nonfinite values of the data and replace them with zero.
+
+    The star finders convolve the data and measure the source
+    properties from cutouts of the data, and both use the values of the
+    masked pixels. Nonfinite values are therefore replaced with zero,
+    the background level of background-subtracted data, so that they
+    do not propagate into the convolved data or into the properties of
+    nearby sources. A nonfinite pixel then behaves as a masked pixel
+    with a value of zero.
+
+    Parameters
+    ----------
+    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+        The 2D image array. It is not modified.
+
+    mask : 2D bool `~numpy.ndarray` or `None`
+        A boolean mask with the same shape as ``data``, where a `True`
+        value indicates the corresponding element of ``data`` is
+        masked. It is not modified.
+
+    Returns
+    -------
+    data : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+        The input ``data``, or a copy of it with its nonfinite values
+        replaced with zero.
+
+    mask : 2D bool `~numpy.ndarray` or `None`
+        The input ``mask`` combined with a mask of the nonfinite values
+        of ``data``. An `~astropy.utils.exceptions.AstropyUserWarning`
+        is emitted if any nonfinite value is not already masked.
+    """
+    data = np.asanyarray(data)
+    mask = validate_array(mask, 'mask', shape=data.shape)
+    nonfinite = ~np.isfinite(data)
+    if not np.any(nonfinite):
+        return data, mask
+
+    mask = mask_nonfinite(data, mask=mask)
+    data = data.copy()  # do not mutate the input data
+    data[nonfinite] = 0
+    return data, mask
 
 
 def _handle_deprecated_range(old_lower, old_upper, new_range,

@@ -12,7 +12,8 @@ import numpy as np
 from photutils.detection.core import (_DEPR_DEFAULT, StarFinderBase,
                                       StarFinderCatalogBase,
                                       _handle_deprecated_range,
-                                      _StarFinderKernel, _validate_n_brightest,
+                                      _mask_nonfinite_data, _StarFinderKernel,
+                                      _validate_n_brightest,
                                       _validate_xycoords_bounds)
 from photutils.utils._convolution import _filter_data
 from photutils.utils._deprecation import (deprecated_positional_kwargs,
@@ -431,9 +432,18 @@ class DAOStarFinder(StarFinderBase):
         data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
                 `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
             The 2D image array. The image should be
-            background-subtracted. If ``data`` is a
+            background-subtracted. Nonfinite values (NaN and inf) are
+            automatically masked and replaced with zero, and an
+            `~astropy.utils.exceptions.AstropyUserWarning` is emitted
+            if any of them is not already masked. If ``data`` is a
             `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
             array, its mask is combined with the input ``mask``.
+
+            .. versionchanged:: 3.3
+               Nonfinite values are masked and replaced with zero.
+               Previously, they propagated through the convolution,
+               so that nearby sources could be lost or have nonfinite
+               or incorrect properties.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
@@ -486,6 +496,7 @@ class DAOStarFinder(StarFinderBase):
         names = ('data', 'threshold', 'peak_max')
         check_units(inputs, names)
 
+        data, mask = _mask_nonfinite_data(data, mask)
         cat = self._get_raw_catalog(data, mask=mask)
         if cat is None:
             return None

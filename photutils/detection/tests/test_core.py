@@ -7,8 +7,10 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
 
+import astropy.units as u
 import numpy as np
 import pytest
+from astropy.utils.exceptions import AstropyUserWarning
 from astropy.utils.masked import Masked
 from numpy.testing import assert_array_equal
 
@@ -801,3 +803,143 @@ class TestMaskedArrayInput:
         tbl1 = star_finder.find_stars(masked_cls(data, mask=mask1),
                                       mask=mask2)
         assert_array_equal(tbl1, tbl0)
+
+
+class TestNonfiniteData:
+    """
+    Tests for star finders with nonfinite data values.
+    """
+
+    @staticmethod
+    def make_bad_pixels(data, star_finder, *, offset=2):
+        """
+        Make a mask with a bad pixel ``offset`` pixels from the
+        brightest star and another far from all the stars.
+
+        The kernels of the star finders in these tests have a radius of
+        2 pixels, so an offset of 2 puts the bad pixel at the edge of
+        the cutout of the star and an offset of 3 puts it just outside.
+        """
+        tbl = star_finder(data)
+        idx = np.argmax(tbl['flux'])
+        x_star = round(tbl['x_centroid'][idx])
+        y_star = round(tbl['y_centroid'][idx])
+        bad = np.zeros(data.shape, dtype=bool)
+        bad[y_star, x_star + offset] = True
+        bad[3, 3] = True
+        return bad, tbl
+
+    @staticmethod
+    def get_far_rows(tbl, bad, *, radius=5):
+        """
+        Get the rows of the stars farther than ``radius`` pixels from
+        all the bad pixels, without the ``id`` column.
+        """
+        y_bad, x_bad = bad.nonzero()
+        dist = np.hypot(tbl['x_centroid'][:, None] - x_bad,
+                        tbl['y_centroid'][:, None] - y_bad)
+        far = np.all(dist > radius, axis=1)
+        colnames = [name for name in tbl.colnames if name != 'id']
+        return tbl[colnames][far], np.count_nonzero(~far)
+
+    @pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf])
+    @pytest.mark.parametrize('offset', [2, 3])
+    def test_nonfinite_equivalent_to_mask(self, data, star_finder, value,
+                                          offset):
+        """
+        Test that nonfinite pixels are masked with a warning and give
+        the same stars as masking those pixels with a zero value.
+
+        A bad pixel near a star must not remove the star or make its
+        properties nonfinite, an infinite pixel must not be returned
+        as a star, and the stars far from the bad pixels must be
+        unchanged.
+        """
+        bad, tbl_clean = self.make_bad_pixels(data, star_finder,
+                                              offset=offset)
+        data_bad = data.copy()
+        data_bad[bad] = value
+        data_zero = data.copy()
+        data_zero[bad] = 0.0
+
+        tbl_mask = star_finder(data_zero, mask=bad)
+        match = 'Input data contains nonfinite values'
+        with pytest.warns(AstropyUserWarning, match=match):
+            tbl = star_finder(data_bad)
+
+        assert_array_equal(tbl, tbl_mask)
+        assert len(tbl) == len(tbl_clean)
+        for colname in tbl.colnames:
+            assert np.all(np.isfinite(tbl[colname]))
+
+        far, n_near = self.get_far_rows(tbl, bad)
+        far_clean, n_near_clean = self.get_far_rows(tbl_clean, bad)
+        assert n_near == n_near_clean == 1
+        assert_array_equal(far, far_clean)
+
+        # The star near the bad pixel is still found close to its
+        # position in the clean data
+        idx = np.argmax(tbl_clean['flux'])
+        dist = np.hypot(tbl['x_centroid'] - tbl_clean['x_centroid'][idx],
+                        tbl['y_centroid'] - tbl_clean['y_centroid'][idx])
+        assert np.min(dist) < 0.1
+
+    def test_nonfinite_already_masked(self, data, star_finder):
+        """
+        Test that nonfinite pixels that are already masked do not emit
+        a warning and do not propagate into the results.
+        """
+        bad, _ = self.make_bad_pixels(data, star_finder)
+        data_bad = data.copy()
+        data_bad[bad] = [np.nan, np.inf]
+        data_zero = data.copy()
+        data_zero[bad] = 0.0
+
+        tbl_mask = star_finder(data_zero, mask=bad)
+        tbl = star_finder(data_bad, mask=bad)
+        assert_array_equal(tbl, tbl_mask)
+        tbl = star_finder(np.ma.MaskedArray(data_bad, mask=bad))
+        assert_array_equal(tbl, tbl_mask)
+
+    @pytest.mark.parametrize('finder_cls', [DAOStarFinder, IRAFStarFinder])
+    def test_nonfinite_xycoords(self, data, finder_cls):
+        """
+        Test that nonfinite pixels do not propagate into the properties
+        of the stars at input positions.
+        """
+        finder = finder_cls(threshold=1.0, fwhm=1.5)
+        bad, tbl_clean = self.make_bad_pixels(data, finder)
+        xycoords = np.transpose((tbl_clean['x_centroid'],
+                                 tbl_clean['y_centroid']))
+        finder = finder_cls(threshold=1.0, fwhm=1.5, xycoords=xycoords)
+        data_bad = data.copy()
+        data_bad[bad] = np.nan
+        data_zero = data.copy()
+        data_zero[bad] = 0.0
+
+        tbl_mask = finder(data_zero, mask=bad)
+        match = 'Input data contains nonfinite values'
+        with pytest.warns(AstropyUserWarning, match=match):
+            tbl = finder(data_bad)
+        assert_array_equal(tbl, tbl_mask)
+        assert len(tbl) == len(tbl_clean)
+
+    def test_nonfinite_quantity(self, data):
+        """
+        Test that nonfinite values are masked in Quantity data and that
+        the input data are not modified.
+        """
+        data = data << u.Jy
+        finder = DAOStarFinder(threshold=1.0 * u.Jy, fwhm=1.5)
+        bad, _ = self.make_bad_pixels(data, finder)
+        data_bad = data.copy()
+        data_bad[bad] = np.nan * u.Jy
+        data_zero = data.copy()
+        data_zero[bad] = 0.0 * u.Jy
+
+        tbl_mask = finder(data_zero, mask=bad)
+        match = 'Input data contains nonfinite values'
+        with pytest.warns(AstropyUserWarning, match=match):
+            tbl = finder(data_bad)
+        assert_array_equal(tbl, tbl_mask)
+        assert np.all(np.isnan(data_bad[bad]))

@@ -10,6 +10,17 @@ New Features
 Bug Fixes
 ^^^^^^^^^
 
+- ``photutils.detection``
+
+  - ``DAOStarFinder``, ``IRAFStarFinder``, and ``StarFinder`` now mask
+    nonfinite (NaN or inf) ``data`` values and replace them with zero
+    before the data are convolved and the star properties are measured.
+    Previously, these values propagated through the convolution, so
+    that stars near them could be lost or have incorrect properties,
+    even if the values were masked. An ``AstropyUserWarning`` is now
+    emitted if any nonfinite ``data`` value is not already masked.
+    [#XXXX]
+
 API Changes
 ^^^^^^^^^^^
 
