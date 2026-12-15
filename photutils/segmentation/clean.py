@@ -13,6 +13,7 @@ from photutils.segmentation._batch_catalog import (batch_kth_largest,
                                                    batch_row_nanquantile)
 from photutils.segmentation.catalog import SourceCatalog
 from photutils.segmentation.core import SegmentationImage
+from photutils.utils._misc import split_masked_array
 from photutils.utils._quantity_helpers import process_quantities
 from photutils.utils._validation import (validate_array, validate_choice,
                                          validate_int, validate_number)
@@ -40,7 +41,7 @@ PAIR_CHUNK = 2048
 
 
 def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
-                        convolved_data=None, clean_param=1.0,
+                        convolved_data=None, mask=None, clean_param=1.0,
                         wing_model='moffat'):
     """
     Identify the segments that are likely spurious detections in the
@@ -98,7 +99,8 @@ def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
         The 2D background-subtracted image. Its pixel values within
         each segment define the unfiltered peak and the counts of
         pixels above the threshold levels used by the wing-model area
-        correction.
+        correction. If ``data`` is a `~numpy.ma.MaskedArray`, its mask
+        is combined with the input ``mask``.
 
     segmentation_image : `~photutils.segmentation.SegmentationImage`
         The segmentation image, with the same shape as ``data``,
@@ -128,6 +130,13 @@ def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
         `~astropy.units.Quantity` array, then ``convolved_data`` must
         have the same units.
 
+    mask : 2D bool `~numpy.ndarray`, optional
+        A boolean mask, with the same shape as the input ``data``, where
+        `True` values indicate masked pixels. Masked pixels are ignored
+        in both ``data`` and ``convolved_data``, in the same way as
+        nonfinite pixels. Use the mask that was used to make the
+        segmentation image.
+
     clean_param : float, optional
         The exponent of the ``'moffat'`` wing model, i.e., the
         `SourceExtractor`_ ``CLEAN_PARAM`` parameter. Larger values
@@ -149,8 +158,8 @@ def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
         lower quartile of the samples around an elliptical annulus at
         the fainter source's distance, so it follows whatever profile
         the source has. An annulus with fewer than 10 usable samples
-        (finite, and not part of another segment) gives a wing of
-        zero, so nothing is absorbed on missing data. The samples
+        (finite, unmasked, and not part of another segment) gives a
+        wing of zero, so nothing is absorbed on missing data. The samples
         include the light outside every segment, so the fainter
         source's own wing and the wings of third sources are present.
         The lower quartile ignores them as long as they cover less
@@ -194,10 +203,10 @@ def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
     decision boundary can therefore survive in those codes but be
     flagged here.
 
-    Nonfinite pixels are ignored. They are excluded from the moments,
-    the fluxes, the pixel counts, and the comparison levels. Negative
-    pixels within a segment are set to zero for the moments (as in
-    `~photutils.segmentation.SourceCatalog`) but are included in the
+    Nonfinite and masked pixels are ignored. They are excluded from the
+    moments, the fluxes, the pixel counts, and the comparison levels.
+    Negative pixels within a segment are set to zero for the moments (as
+    in `~photutils.segmentation.SourceCatalog`) but are included in the
     fluxes, whereas SourceExtractor weights the moments by the pixel
     values as they are. The two agree whenever the segmentation image
     was made from ``convolved_data`` (or ``data``) with the given
@@ -222,6 +231,7 @@ def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
     ----- -----------
         1           2
     """
+    data, mask = split_masked_array(data, mask)
     inputs, _ = process_quantities((data, convolved_data, threshold),
                                    ('data', 'convolved_data', 'threshold'))
     data, convolved_data, threshold = inputs
@@ -253,10 +263,20 @@ def get_spurious_labels(data, segmentation_image, threshold, n_pixels, *,
         msg = 'threshold must be positive and finite'
         raise ValueError(msg)
 
+    validate_array(mask, 'mask', ndim=None, shape=data.shape)
     n_pixels = validate_int(n_pixels, 'n_pixels')
 
     validate_number(clean_param, 'clean_param')
     validate_choice(wing_model, 'wing_model', ('moffat', 'measured'))
+
+    # Masked pixels are set to NaN, which every measurement ignores
+    if mask is not None and np.any(mask):
+        masked_data = np.where(mask, np.nan, data)
+        if convolved_data is data:
+            convolved_data = masked_data
+        else:
+            convolved_data = np.where(mask, np.nan, convolved_data)
+        data = masked_data
 
     props = _measure_segments(data, convolved_data, segmentation_image,
                               threshold, int(n_pixels))
