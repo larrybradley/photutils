@@ -1936,3 +1936,25 @@ masked array elements as ``--``, and arrays with more than one
 dimension or more than 10 elements by their shape (e.g., ``<array;
 shape=(5, 5)>``). Code or doctests that match the previous output must
 be updated.
+
+Nonfinite Values in the Star Finders
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+`~photutils.detection.DAOStarFinder`,
+`~photutils.detection.IRAFStarFinder`, and
+`~photutils.detection.StarFinder` now mask nonfinite (NaN or inf)
+``data`` values and emit an
+`~astropy.utils.exceptions.AstropyUserWarning` if any of them is not
+already masked, like the other Photutils tools. Previously, the star
+finders did not handle nonfinite values at all. They propagated
+through the convolution, so that stars near them could be lost or have
+incorrect properties, even if the values were masked.
+
+The star finders use the values of masked pixels in the convolution
+and in the star properties, so they now also replace the nonfinite
+values with zero, the background level of the background-subtracted
+data that they expect. A star near a nonfinite pixel is therefore
+found with the same properties as when that pixel is set to zero and
+masked. The results for data without nonfinite values are unchanged.
+To avoid the warning, mask the nonfinite values (e.g.,
+``mask=~np.isfinite(data)``).
