@@ -351,7 +351,8 @@ class SourceFinder:
         mask : 2D bool `~numpy.ndarray`, optional
             A boolean mask with the same shape as ``data``, where a
             `True` value indicates the corresponding element of ``data``
-            is masked. Masked pixels will not be included in any source.
+            is masked. Masked pixels will not be included in any source
+            and are ignored when cleaning.
 
         Returns
         -------
@@ -394,11 +395,12 @@ class SourceFinder:
                                           n_threads=self.n_threads)
 
         if self.clean:
-            segment_img = self._clean(data, segment_img, threshold)
+            segment_img = self._clean(data, segment_img, threshold,
+                                      mask=mask)
 
         return segment_img
 
-    def _clean(self, data, segment_img, threshold):
+    def _clean(self, data, segment_img, threshold, *, mask=None):
         """
         Merge the spurious segments into the sources that absorb them.
 
@@ -413,13 +415,16 @@ class SourceFinder:
         threshold : 2D `~numpy.ndarray` or float
             The detection threshold.
 
+        mask : 2D bool `~numpy.ndarray`, optional
+            The detection mask. Masked pixels are ignored.
+
         Returns
         -------
         segment_img : `~photutils.segmentation.SegmentationImage`
             The cleaned segmentation image.
         """
         spurious = get_spurious_labels(data, segment_img, threshold,
-                                       self.n_pixels[0],
+                                       self.n_pixels[0], mask=mask,
                                        clean_param=self.clean_param,
                                        wing_model=self.wing_model)
         if len(spurious) == 0:

@@ -15,8 +15,8 @@ from photutils.segmentation.finder import SourceFinder
 from photutils.segmentation.flags import SEGMENTATION_FLAGS
 from photutils.segmentation.tests._wing_scene import (FAR_BLOB, N_PIXELS,
                                                       NEAR_BLOB, STAR,
-                                                      THRESHOLD, labels_at,
-                                                      make_scene)
+                                                      THRESHOLD, add_bad_ring,
+                                                      labels_at, make_scene)
 from photutils.segmentation.utils import make_2dgaussian_kernel
 from photutils.tests.helpers import make_100gaussians_image
 from photutils.utils.exceptions import (NoDetectionsWarning,
@@ -300,6 +300,14 @@ class TestSourceFinderClean:
         finder = SourceFinder(n_pixels=N_PIXELS, clean=True,
                               wing_model='moffat')
         assert finder(data, THRESHOLD).n_labels == 1
+
+    def test_clean_uses_mask(self):
+        # The masked ring of bad pixels is ignored by the cleaning step,
+        # so the measured wing model keeps the blob.
+        bad_data, mask = add_bad_ring(make_scene([STAR, NEAR_BLOB]))
+        finder = SourceFinder(n_pixels=N_PIXELS, clean=True,
+                              wing_model='measured')
+        assert finder(bad_data, THRESHOLD, mask=mask).n_labels == 2
 
     def test_clean_no_sources(self):
         data = np.zeros((50, 50))

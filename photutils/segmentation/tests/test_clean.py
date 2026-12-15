@@ -16,7 +16,8 @@ from photutils.segmentation import (SegmentationImage, detect_sources,
 from photutils.segmentation.tests._wing_scene import (FAINT_BLOB, FAR_BLOB,
                                                       N_PIXELS, NEAR_BLOB,
                                                       STAR, THRESHOLD,
-                                                      labels_at, make_scene)
+                                                      add_bad_ring, labels_at,
+                                                      make_scene)
 
 
 def as_dict(result):
@@ -264,6 +265,67 @@ class TestGetSpuriousLabels:
         assert n_blob > 3
 
 
+class TestMask:
+    """
+    Tests of the mask keyword.
+    """
+
+    @pytest.fixture
+    def ring_scene(self):
+        data = make_scene([STAR, NEAR_BLOB])
+        bad_data, mask = add_bad_ring(data)
+        segm = detect_sources(bad_data, THRESHOLD, N_PIXELS, mask=mask)
+        return data, bad_data, mask, segm
+
+    def test_mask_excludes_bad_pixels(self, ring_scene):
+        # Unmasked, the ring sets the measured wing of the star at the
+        # blob, so the blob is absorbed. Masked, it is ignored.
+        data, bad_data, mask, segm = ring_scene
+        star, blob = labels_at(segm, [STAR, NEAR_BLOB])
+        kwargs = {'wing_model': 'measured'}
+        result = get_spurious_labels(bad_data, segm, THRESHOLD, N_PIXELS,
+                                     **kwargs)
+        assert as_dict(result) == {blob: star}
+        result = get_spurious_labels(bad_data, segm, THRESHOLD, N_PIXELS,
+                                     mask=mask, **kwargs)
+        assert len(result) == 0
+
+        # The mask also applies to convolved_data
+        result = get_spurious_labels(data, segm, THRESHOLD, N_PIXELS,
+                                     convolved_data=bad_data, mask=mask,
+                                     **kwargs)
+        assert len(result) == 0
+
+    @pytest.mark.parametrize('wing_model', ['moffat', 'measured'])
+    def test_mask_matches_nonfinite(self, ring_scene, wing_model):
+        _, bad_data, mask, segm = ring_scene
+        nan_data = bad_data.copy()
+        nan_data[mask] = np.nan
+        expected = get_spurious_labels(nan_data, segm, THRESHOLD, N_PIXELS,
+                                       wing_model=wing_model)
+        result = get_spurious_labels(bad_data, segm, THRESHOLD, N_PIXELS,
+                                     mask=mask, wing_model=wing_model)
+        assert as_dict(result) == as_dict(expected)
+
+    def test_masked_array(self, ring_scene):
+        _, bad_data, mask, segm = ring_scene
+        kwargs = {'wing_model': 'measured'}
+        expected = get_spurious_labels(bad_data, segm, THRESHOLD, N_PIXELS,
+                                       mask=mask, **kwargs)
+        masked_data = np.ma.MaskedArray(bad_data, mask=mask)
+        result = get_spurious_labels(masked_data, segm, THRESHOLD, N_PIXELS,
+                                     **kwargs)
+        assert as_dict(result) == as_dict(expected)
+
+    def test_unmasked_mask(self, star_scene):
+        data, segm = star_scene
+        expected = get_spurious_labels(data, segm, THRESHOLD, N_PIXELS)
+        mask = np.zeros(data.shape, dtype=bool)
+        result = get_spurious_labels(data, segm, THRESHOLD, N_PIXELS,
+                                     mask=mask)
+        assert as_dict(result) == as_dict(expected)
+
+
 class TestMeasuredWingModel:
     """
     Tests of the measured wing model.
@@ -405,6 +467,21 @@ class TestGetSpuriousLabelsInputs:
         with pytest.raises(ValueError, match=match):
             get_spurious_labels(data, segm, THRESHOLD, N_PIXELS,
                                 convolved_data=data[:, :-1])
+
+    def test_mask_shape(self, star_scene):
+        data, segm = star_scene
+        match = 'mask must have the same shape as data'
+        with pytest.raises(ValueError, match=match):
+            get_spurious_labels(data, segm, THRESHOLD, N_PIXELS,
+                                mask=np.zeros((3, 3), dtype=bool))
+
+    @pytest.mark.parametrize('dtype', [int, float])
+    def test_non_bool_mask(self, star_scene, dtype):
+        data, segm = star_scene
+        mask = np.zeros(data.shape, dtype=dtype)
+        match = 'mask must be a boolean array'
+        with pytest.raises(TypeError, match=match):
+            get_spurious_labels(data, segm, THRESHOLD, N_PIXELS, mask=mask)
 
     @pytest.mark.parametrize('n_pixels', [0, -1])
     def test_invalid_n_pixels(self, star_scene, n_pixels):
