@@ -9,6 +9,7 @@ from functools import cached_property
 import numpy as np
 
 from photutils.detection.core import (StarFinderBase, StarFinderCatalogBase,
+                                      _mask_nonfinite_data,
                                       _validate_n_brightest)
 from photutils.utils._convolution import _filter_data
 from photutils.utils._deprecation import (deprecated_positional_kwargs,
@@ -202,9 +203,18 @@ class StarFinder(StarFinderBase):
         data : 2D `~numpy.ndarray`, `~numpy.ma.MaskedArray`, \
                 `~astropy.utils.masked.Masked`, or `~astropy.units.Quantity`
             The 2D image array. The image should be
-            background-subtracted. If ``data`` is a
+            background-subtracted. Nonfinite values (NaN and inf) are
+            automatically masked and replaced with zero, and an
+            `~astropy.utils.exceptions.AstropyUserWarning` is emitted
+            if any of them is not already masked. If ``data`` is a
             `~numpy.ma.MaskedArray` or an `~astropy.utils.masked.Masked`
             array, its mask is combined with the input ``mask``.
+
+            .. versionchanged:: 3.2
+               Nonfinite values are masked and replaced with zero.
+               Previously, they propagated through the convolution,
+               so that nearby sources could be lost or have nonfinite
+               or incorrect properties.
 
         mask : 2D bool array, optional
             A boolean mask with the same shape as ``data``, where a
@@ -248,6 +258,7 @@ class StarFinder(StarFinderBase):
         check_units((data, self.threshold, self.peak_max),
                     ('data', 'threshold', 'peak_max'))
 
+        data, mask = _mask_nonfinite_data(data, mask)
         cat = self._get_raw_catalog(data, mask=mask)
         if cat is None:
             return None

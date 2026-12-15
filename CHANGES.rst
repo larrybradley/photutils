@@ -587,6 +587,15 @@ Bug Fixes
     is now combined with the input ``mask``. Previously, the star
     finders ignored it. [#2536]
 
+  - ``DAOStarFinder``, ``IRAFStarFinder``, and ``StarFinder`` now mask
+    nonfinite (NaN or inf) ``data`` values and replace them with zero
+    before the data are convolved and the star properties are measured.
+    Previously, these values propagated through the convolution, so
+    that stars near them could be lost or have incorrect properties,
+    even if the values were masked. An ``AstropyUserWarning`` is now
+    emitted if any nonfinite ``data`` value is not already masked.
+    [#XXXX]
+
   - Fixed a race condition where the star finder catalog properties
     (e.g., ``roundness`` and ``mag``) could emit a ``RuntimeWarning``
     for a division by zero or a non-positive flux when computed from
