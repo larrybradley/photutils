@@ -352,6 +352,17 @@ Please note the following limitations:
 * The S/N is overestimated for images with correlated noise (e.g.,
   resampled images), unless it is corrected as described below.
 
+* It is less able to separate close pairs of stars than the other
+  star finders, because the S/N image is smoother than the data. A
+  star may be missed, even if it is bright, if it is closer than about
+  1.5 to 3 times the FWHM to a star of similar or greater brightness.
+  The distance is larger for a brighter neighbor and for a PSF with
+  extended wings. In crowded fields, use this finder with
+  `~photutils.psf.IterativePSFPhotometry`, which finds the missed
+  stars after it subtracts the stars that were already fit. Its
+  ``mode='all'`` option also fits all of the stars again in each
+  iteration, which can give more accurate results for blended stars.
+
 * The positions and fluxes of stars that are truncated by the image
   border are less accurate. Set ``exclude_border=True`` to exclude them.
 
