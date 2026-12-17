@@ -883,6 +883,11 @@ pixel as its weight. Compared to the other star finders:
 * The output table includes the fitted ``flux`` of each source, its
   uncertainty, and its S/N.
 
+* It is less able to separate close pairs of stars, because the S/N
+  image is smoother than the data. In crowded fields, use it with
+  `~photutils.psf.IterativePSFPhotometry`, which finds the missed stars
+  after it subtracts the stars that were already fit.
+
 Example usage::
 
     >>> from photutils.detection import MatchedFilterStarFinder

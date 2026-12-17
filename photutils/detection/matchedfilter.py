@@ -414,6 +414,16 @@ class MatchedFilterStarFinder(StarFinderBase):
     background of each source are then fitted again with the kernel
     shifted to that position.
 
+    The S/N image is smoother than the data because each value is a fit
+    to all of the pixels within the kernel array. A star that is close
+    to a star of similar or greater brightness may therefore not have
+    its own peak in the S/N image, even if its S/N is much larger than
+    ``threshold``. Such a star is not detected. The other star finders
+    can separate closer pairs of stars. In crowded fields, use this
+    class as the ``finder`` of `~photutils.psf.IterativePSFPhotometry`,
+    which finds the missed stars after it subtracts the stars that were
+    already fit.
+
     A single extreme value, such as a corrupt pixel or a pixel with a
     tiny uncertainty, changes only the S/N values within the kernel
     footprint around it.
