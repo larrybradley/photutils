@@ -361,7 +361,8 @@ Please note the following limitations:
   `~photutils.psf.IterativePSFPhotometry`, which finds the missed
   stars after it subtracts the stars that were already fit. Its
   ``mode='all'`` option also fits all of the stars again in each
-  iteration, which can give more accurate results for blended stars.
+  iteration, which can give more accurate results for blended stars if
+  the PSF model is accurate.
 
 * The positions and fluxes of stars that are truncated by the image
   border are less accurate. Set ``exclude_border=True`` to exclude them.
