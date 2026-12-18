@@ -361,61 +361,12 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
     shape = as_pair('shape', shape, minimum=1)
     progress_bar = validate_bool(progress_bar, 'progress_bar')
 
-    if not isinstance(model, Model):
-        msg = 'model must be a Model instance'
-        raise TypeError(msg)
-    if model.n_inputs != 2 or model.n_outputs != 1:
-        msg = 'model must be a 2D model'
-        raise ValueError(msg)
-    if not isinstance(sources, Table):
-        msg = 'sources must be an astropy Table'
-        raise TypeError(msg)
-    for name, value in (('oversample', oversample), ('n_nodes', n_nodes)):
-        if value is None:
-            continue
-        validate_int(value, name)
-        if psf_model is None and _is_pixel_integrated(model):
-            msg = ('model is already integrated over the pixels, so '
-                   f'{name} cannot be used')
-            raise TypeError(msg)
-    if oversample is None:
-        if psf_model is not None or isinstance(model, SersicSource):
-            oversample = 5
-        elif n_nodes is not None:
-            oversample = 1
+    renderer = _SourceRenderer(shape, model, sources, psf_model=psf_model,
+                               oversample=oversample, n_nodes=n_nodes,
+                               model_shape=model_shape, x_name=x_name,
+                               y_name=y_name, column_map=column_map)
+    unit = renderer.unit
 
-    x_name, y_name = _get_position_names(model, x_name, y_name)
-    column_map = _make_column_map(model, sources.colnames, column_map,
-                                  position_names=(x_name, y_name))
-    for name in (x_name, y_name):
-        colname = column_map[name]
-        _validate_position_unit(sources[colname], colname)
-        _validate_position_unit(getattr(model, name), name)
-    _validate_column_units(model, sources, column_map)
-
-    if model_shape is not None:
-        model_shape = as_pair('model_shape', model_shape, minimum=1)
-
-    variable_shape = False
-    if 'model_shape' in sources.colnames:
-        model_shape = np.array([as_pair('model_shape', mshape,
-                                        minimum=1)
-                                for mshape in sources['model_shape']])
-        variable_shape = True
-
-    if model_shape is None:
-        try:
-            _ = model.bounding_box
-        except NotImplementedError as exc:
-            msg = ('model_shape must be specified if the model does not '
-                   'have a bounding_box attribute')
-            raise ValueError(msg) from exc
-        bbox_moves = _bbox_moves_with_source(model, x_name, y_name)
-
-    convolver = None
-    if psf_model is not None:
-        convolver = _make_psf_convolver(model, psf_model, shape, oversample,
-                                        n_nodes=n_nodes)
     has_local_bkg = local_bkg is not None
     if has_local_bkg:
         # A masked local background is handled like a nonfinite one
@@ -424,28 +375,8 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
         if bkg_mask is not None:
             bkg_finite &= ~bkg_mask
 
-    # Copy the input model to leave it unchanged
-    model = model.copy()
-
     image = np.zeros(shape, dtype=float)
-
-    # Determine the output image units, if any, by evaluating the model
-    # with unit scalars derived from the mapped table columns. Unmapped
-    # model parameters keep their default values (and units). This is
-    # done up front so that the output units do not depend on whether
-    # any sources are actually rendered (e.g., a zero-row table or
-    # sources that do not overlap the image).
-    for key, param in column_map.items():
-        unit = getattr(sources[param], 'unit', None)
-        setattr(model, key, 1 if unit is None else 1 * unit)
-    # Only the units of the result are used. Setting the parameters to
-    # 1 can give invalid values for some models (e.g., an ellipticity of
-    # 1), so floating-point warnings are ignored here.
-    with np.errstate(all='ignore'):
-        result = model(0, 0)
-    unit = None
-    if isinstance(result, u.Quantity):
-        unit = result.unit
+    if unit is not None:
         image <<= unit
 
     if has_local_bkg:
@@ -455,43 +386,7 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
         bkg_sum = np.zeros_like(image)
         n_bkg_sources = np.zeros(shape, dtype=np.int32)
 
-    if progress_bar:
-        desc = 'Add model sources'
-        sources = add_progress_bar(sources, desc=desc)
-
-    skipped_rows = []
-    for i, source in enumerate(sources):
-        params = {key: source[param] for key, param in column_map.items()}
-
-        # Skip sources that have any nonfinite parameter
-        if not all(np.isfinite(value) for value in params.values()):
-            continue
-
-        for key, value in params.items():
-            setattr(model, key, value)
-
-        x0 = getattr(model, x_name).value
-        y0 = getattr(model, y_name).value
-
-        if variable_shape:
-            mod_shape = model_shape[i]
-        elif model_shape is None:
-            # The bounding box size generally depends on model
-            # parameters, so needs to be calculated for each source
-            mod_shape = _model_shape_from_bbox(
-                model, position=(y0, x0) if bbox_moves else None)
-            if min(mod_shape) < 1:
-                skipped_rows.append(i)
-                continue
-        else:
-            mod_shape = model_shape
-
-        slc_lg, subimg = _render_source(model, (x0, y0), mod_shape, shape,
-                                        oversample=oversample,
-                                        n_nodes=n_nodes,
-                                        convolver=convolver)
-        if slc_lg is None:
-            continue
+    for i, slc_lg, subimg in renderer.render(progress_bar=progress_bar):
         if unit is not None and not isinstance(subimg, u.Quantity):
             subimg <<= unit
         image[slc_lg] += subimg
@@ -507,16 +402,6 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
                 raise ValueError(msg) from exc
             n_bkg_sources[slc_lg] += 1
 
-    if skipped_rows:
-        rows = ', '.join(str(row) for row in skipped_rows[:10])
-        if len(skipped_rows) > 10:
-            rows += ', ...'
-        msg = (f'Skipped the sources in table rows [{rows}] '
-               f'({len(skipped_rows)} in total) because their bounding '
-               'boxes do not have a positive size (e.g., because of a '
-               'negative width).')
-        warnings.warn(msg, AstropyUserWarning)
-
     if has_local_bkg:
         # Add the mean local background of the sources at each pixel.
         # The operations are in place to avoid image-sized temporary
@@ -526,6 +411,200 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
         image += bkg_sum
 
     return image
+
+
+class _SourceRenderer:
+    """
+    Class to validate the inputs of `make_image` and to render its
+    sources one at a time.
+
+    Parameters
+    ----------
+    shape : 2-tuple of int
+        The validated shape of the image.
+
+    model, sources
+        See `make_image`.
+
+    psf_model, oversample, n_nodes, model_shape, x_name, y_name, \
+            column_map
+        See `make_image`.
+
+    Attributes
+    ----------
+    unit : `~astropy.units.Unit` or `None`
+        The units of the model output, or `None` if it has no units.
+    """
+
+    def __init__(self, shape, model, sources, *, psf_model=None,
+                 oversample=None, n_nodes=None, model_shape=None,
+                 x_name=None, y_name=None, column_map=None):
+        if not isinstance(model, Model):
+            msg = 'model must be a Model instance'
+            raise TypeError(msg)
+        if model.n_inputs != 2 or model.n_outputs != 1:
+            msg = 'model must be a 2D model'
+            raise ValueError(msg)
+        if not isinstance(sources, Table):
+            msg = 'sources must be an astropy Table'
+            raise TypeError(msg)
+        for name, value in (('oversample', oversample),
+                            ('n_nodes', n_nodes)):
+            if value is None:
+                continue
+            validate_int(value, name)
+            if psf_model is None and _is_pixel_integrated(model):
+                msg = ('model is already integrated over the pixels, so '
+                       f'{name} cannot be used')
+                raise TypeError(msg)
+        if oversample is None:
+            if psf_model is not None or isinstance(model, SersicSource):
+                oversample = 5
+            elif n_nodes is not None:
+                oversample = 1
+
+        x_name, y_name = _get_position_names(model, x_name, y_name)
+        column_map = _make_column_map(model, sources.colnames, column_map,
+                                      position_names=(x_name, y_name))
+        for name in (x_name, y_name):
+            colname = column_map[name]
+            _validate_position_unit(sources[colname], colname)
+            _validate_position_unit(getattr(model, name), name)
+        _validate_column_units(model, sources, column_map)
+
+        if model_shape is not None:
+            model_shape = as_pair('model_shape', model_shape, minimum=1)
+
+        variable_shape = False
+        if 'model_shape' in sources.colnames:
+            model_shape = np.array([as_pair('model_shape', mshape,
+                                            minimum=1)
+                                    for mshape in sources['model_shape']])
+            variable_shape = True
+
+        bbox_moves = False
+        if model_shape is None:
+            try:
+                _ = model.bounding_box
+            except NotImplementedError as exc:
+                msg = ('model_shape must be specified if the model does not '
+                       'have a bounding_box attribute')
+                raise ValueError(msg) from exc
+            bbox_moves = _bbox_moves_with_source(model, x_name, y_name)
+
+        convolver = None
+        if psf_model is not None:
+            convolver = _make_psf_convolver(model, psf_model, shape,
+                                            oversample, n_nodes=n_nodes)
+
+        # Copy the input model to leave it unchanged
+        model = model.copy()
+
+        # Determine the output image units, if any, by evaluating the
+        # model with unit scalars derived from the mapped table columns.
+        # Unmapped model parameters keep their default values (and
+        # units). This is done up front so that the output units do not
+        # depend on whether any sources are actually rendered (e.g., a
+        # zero-row table or sources that do not overlap the image).
+        for key, param in column_map.items():
+            unit = getattr(sources[param], 'unit', None)
+            setattr(model, key, 1 if unit is None else 1 * unit)
+        # Only the units of the result are used. Setting the parameters
+        # to 1 can give invalid values for some models (e.g., an
+        # ellipticity of 1), so floating-point warnings are ignored here.
+        with np.errstate(all='ignore'):
+            result = model(0, 0)
+        self.unit = result.unit if isinstance(result, u.Quantity) else None
+
+        self._shape = shape
+        self._model = model
+        self._sources = sources
+        self._column_map = column_map
+        self._xy_names = (x_name, y_name)
+        self._model_shape = model_shape
+        self._variable_shape = variable_shape
+        self._bbox_moves = bbox_moves
+        self._oversample = oversample
+        self._n_nodes = n_nodes
+        self._convolver = convolver
+
+    def render(self, *, progress_bar=False):
+        """
+        Render the sources one at a time.
+
+        Sources with a nonfinite parameter and sources that do not
+        reach the image are skipped. An
+        `~astropy.utils.exceptions.AstropyUserWarning` is issued at the
+        end for the sources that were skipped because their bounding
+        boxes do not have a positive size.
+
+        Parameters
+        ----------
+        progress_bar : bool, optional
+            Whether to display a progress bar.
+
+        Yields
+        ------
+        index : int
+            The row index of the source in the table.
+
+        slices : tuple of 2 slice
+            The (y, x) slices of the image that the source covers.
+
+        cutout : 2D `~numpy.ndarray` or `~astropy.units.Quantity`
+            The flux of the source in each pixel of ``slices``.
+        """
+        model = self._model
+        x_name, y_name = self._xy_names
+        sources = self._sources
+        if progress_bar:
+            desc = 'Add model sources'
+            sources = add_progress_bar(sources, desc=desc)
+
+        skipped_rows = []
+        for i, source in enumerate(sources):
+            params = {key: source[param]
+                      for key, param in self._column_map.items()}
+
+            # Skip sources that have any nonfinite parameter
+            if not all(np.isfinite(value) for value in params.values()):
+                continue
+
+            for key, value in params.items():
+                setattr(model, key, value)
+
+            x0 = getattr(model, x_name).value
+            y0 = getattr(model, y_name).value
+
+            if self._variable_shape:
+                mod_shape = self._model_shape[i]
+            elif self._model_shape is None:
+                # The bounding box size generally depends on model
+                # parameters, so needs to be calculated for each source
+                mod_shape = _model_shape_from_bbox(
+                    model, position=(y0, x0) if self._bbox_moves else None)
+                if min(mod_shape) < 1:
+                    skipped_rows.append(i)
+                    continue
+            else:
+                mod_shape = self._model_shape
+
+            slices, cutout = _render_source(
+                model, (x0, y0), mod_shape, self._shape,
+                oversample=self._oversample, n_nodes=self._n_nodes,
+                convolver=self._convolver)
+            if slices is not None:
+                yield i, slices, cutout
+
+        if skipped_rows:
+            rows = ', '.join(str(row) for row in skipped_rows[:10])
+            if len(skipped_rows) > 10:
+                rows += ', ...'
+            msg = (f'Skipped the sources in table rows [{rows}] '
+                   f'({len(skipped_rows)} in total) because their bounding '
+                   'boxes do not have a positive size (e.g., because of a '
+                   'negative width).')
+            warnings.warn(msg, AstropyUserWarning)
 
 
 def make_random_image(shape, model, n_sources, *, params=None,
