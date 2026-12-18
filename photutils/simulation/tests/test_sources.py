@@ -16,8 +16,8 @@ from scipy.spatial.distance import pdist
 from photutils.psf import CircularGaussianPSF
 from photutils.simulation import (LogNormal, LogUniform, Normal, PowerLaw,
                                   Uniform, make_galaxy_sources,
-                                  make_pair_sources, make_source_models,
-                                  make_sources)
+                                  make_pair_sources, make_satellite_sources,
+                                  make_source_models, make_sources)
 
 
 def test_make_sources():
@@ -907,3 +907,145 @@ def test_make_pair_sources_inputs():
     with pytest.raises(ValueError, match=match):
         make_pair_sources(500, **{**kwargs, 'shape': (50, 50),
                                   'separation': 5.0})
+
+
+@pytest.fixture
+def hosts():
+    return QTable({'x': [50.0, 150.0], 'y': [60.0, 40.0],
+                   'r_eff': [5.0, 8.0]})
+
+
+def _host_distances(sources, hosts):
+    """
+    Return the distance of each source from its host.
+    """
+    index = np.repeat(np.arange(len(hosts)), len(sources) // len(hosts))
+    return np.hypot(sources['x'] - hosts['x'][index],
+                    sources['y'] - hosts['y'][index])
+
+
+def test_make_satellite_sources_columns(hosts):
+    sources = make_satellite_sources(hosts, 3, radius=3.0, rng=0)
+    assert isinstance(sources, QTable)
+    assert sources.colnames == ['id', 'x', 'y', 'host_id']
+    assert_equal(sources['id'], np.arange(1, 7))
+    assert_equal(sources['host_id'], [1, 1, 1, 2, 2, 2])
+
+    sources = make_satellite_sources(hosts, 3, radius=3.0,
+                                     params={'flux': Uniform(5, 300)},
+                                     kind='star_on_galaxy', rng=0)
+    assert sources.colnames == ['id', 'x', 'y', 'host_id', 'flux', 'kind']
+    assert_equal(sources['kind'], 'star_on_galaxy')
+
+    hosts['id'] = [7, 9]
+    sources = make_satellite_sources(hosts, 3, radius=3.0, rng=0)
+    assert_equal(sources['host_id'], [7, 7, 7, 9, 9, 9])
+
+
+def test_make_satellite_sources_radius(hosts):
+    sources = make_satellite_sources(hosts, 50, radius=3.0, rng=0)
+    assert_allclose(_host_distances(sources, hosts), 3.0)
+
+    # The sources have random angles around the host
+    angles = np.arctan2(sources['y'][:50] - 60.0, sources['x'][:50] - 50.0)
+    assert np.ptp(angles) > 1.5 * np.pi
+
+    sources = make_satellite_sources(hosts, 3, radius=2.0,
+                                     radius_unit='r_eff', rng=0)
+    assert_allclose(_host_distances(sources, hosts), [10] * 3 + [16] * 3)
+
+    sources = make_satellite_sources(hosts, 20, radius=Uniform(0.5, 2.5),
+                                     radius_unit='r_eff', rng=0)
+    distances = _host_distances(sources, hosts)
+    r_eff = np.repeat(hosts['r_eff'], 20)
+    assert np.all((distances >= 0.5 * r_eff) & (distances < 2.5 * r_eff))
+
+
+def test_make_satellite_sources_table_class(hosts):
+    sources = make_satellite_sources(Table(hosts), 2, radius=1.0, rng=0)
+    assert isinstance(sources, QTable)
+
+
+def test_make_satellite_sources_zero(hosts):
+    for table, n_per_host in ((hosts, 0), (hosts[:0], 3)):
+        sources = make_satellite_sources(table, n_per_host, radius=1.0,
+                                         params={'flux': Uniform(1, 2)},
+                                         rng=0)
+        assert sources.colnames == ['id', 'x', 'y', 'host_id', 'flux']
+        assert len(sources) == 0
+
+
+def test_make_satellite_sources_rng(hosts):
+    sources1 = make_satellite_sources(hosts, 3, radius=Uniform(1, 2), rng=0)
+    sources2 = make_satellite_sources(hosts, 3, radius=Uniform(1, 2), rng=0)
+    assert_equal(sources1['x'], sources2['x'])
+    rng = np.random.default_rng(0)
+    sources1 = make_satellite_sources(hosts, 3, radius=Uniform(1, 2),
+                                      rng=rng)
+    sources2 = make_satellite_sources(hosts, 3, radius=Uniform(1, 2),
+                                      rng=rng)
+    assert not np.any(sources1['x'] == sources2['x'])
+
+
+def test_make_satellite_sources_inputs(hosts):
+    match = 'hosts must be an astropy Table'
+    with pytest.raises(TypeError, match=match):
+        make_satellite_sources({'x': [1.0], 'y': [1.0]}, 3, radius=1.0)
+
+    match = 'hosts must have "x" and "y" columns'
+    with pytest.raises(ValueError, match=match):
+        make_satellite_sources(QTable({'x_0': [1.0], 'y_0': [1.0]}), 3,
+                               radius=1.0)
+
+    match = 'hosts must have an "r_eff" column'
+    with pytest.raises(ValueError, match=match):
+        make_satellite_sources(hosts[['x', 'y']], 3, radius=1.0,
+                               radius_unit='r_eff')
+
+    match = 'radius_unit must be'
+    with pytest.raises(ValueError, match=match):
+        make_satellite_sources(hosts, 3, radius=1.0, radius_unit='arcsec')
+
+    match = 'radius must be positive'
+    with pytest.raises(ValueError, match=match):
+        make_satellite_sources(hosts, 3, radius=-1.0)
+
+    match = "params cannot contain 'host_id'"
+    with pytest.raises(ValueError, match=match):
+        make_satellite_sources(hosts, 3, radius=1.0,
+                               params={'host_id': 1.0})
+
+    match = 'n_per_host must be'
+    with pytest.raises(ValueError, match=match):
+        make_satellite_sources(hosts, -1, radius=1.0)
+
+    bad = hosts.copy()
+    bad['x'] = bad['x'] * u.pix
+    match = 'hosts column "x" must not have units'
+    with pytest.raises(ValueError, match=match):
+        make_satellite_sources(bad, 3, radius=1.0)
+
+    for name in ('x', 'r_eff'):
+        bad = hosts.copy()
+        bad[name][1] = np.nan
+        match = f'hosts column "{name}" must contain only finite values'
+        with pytest.raises(ValueError, match=match):
+            make_satellite_sources(bad, 3, radius=1.0, radius_unit='r_eff')
+
+
+def test_make_satellite_sources_masked_hosts(hosts):
+    hosts = Table(hosts, masked=True)
+    hosts['x'].mask = [False, True]
+    match = 'hosts column "x" must not be a masked array'
+    with pytest.raises(TypeError, match=match):
+        make_satellite_sources(hosts, 3, radius=1.0)
+
+
+@pytest.mark.parametrize('r_eff', [0.0, -2.0])
+def test_make_satellite_sources_nonpositive_r_eff(hosts, r_eff):
+    hosts['r_eff'][1] = r_eff
+    match = 'hosts column "r_eff" must contain only positive values'
+    with pytest.raises(ValueError, match=match):
+        make_satellite_sources(hosts, 3, radius=1.0, radius_unit='r_eff')
+    # The r_eff column is not used for radii in pixels
+    make_satellite_sources(hosts, 3, radius=1.0)

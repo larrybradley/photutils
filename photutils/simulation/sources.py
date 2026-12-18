@@ -17,12 +17,12 @@ from photutils.simulation.distributions import (LogNormal, PowerLaw, Uniform,
                                                 _draw_samples,
                                                 _is_distribution)
 from photutils.utils._misc import _get_meta
-from photutils.utils._validation import (as_pair, validate_int,
-                                         validate_number, validate_plain_array,
-                                         validate_real)
+from photutils.utils._validation import (as_pair, validate_choice,
+                                         validate_int, validate_number,
+                                         validate_plain_array, validate_real)
 
-__all__ = ['make_galaxy_sources', 'make_pair_sources', 'make_source_models',
-           'make_sources']
+__all__ = ['make_galaxy_sources', 'make_pair_sources',
+           'make_satellite_sources', 'make_source_models', 'make_sources']
 
 
 def make_sources(n_sources, *, shape=None, params=None, density=None,
@@ -485,6 +485,163 @@ def make_pair_sources(n_pairs, *, shape, separation, flux, flux_ratio=1.0,
     sources['y'] = interleave(y_mid - dy, y_mid + dy)
     sources['flux'] = interleave(fluxes, fluxes * ratios)
     sources['pair_id'] = np.repeat(np.arange(n_pairs) + 1, 2)
+    for name, value in params.items():
+        sources[name] = _sample_values(value, f'params[{name!r}]', n_sources,
+                                       rng)
+    _add_kind_column(sources, kind)
+
+    return sources
+
+
+def make_satellite_sources(hosts, n_per_host, *, radius, radius_unit='pixel',
+                           params=None, kind=None, rng=None):
+    """
+    Make a table of simulated sources placed around host sources.
+
+    For each host source, ``n_per_host`` sources are placed at random
+    angles and at the given distances from the host center. A typical
+    use is to place faint stars on bright galaxies to test how well
+    sources are detected on top of extended emission.
+
+    The positions are not limited to an image, so the sources around a
+    host near the edge of an image can fall outside of it.
+
+    Parameters
+    ----------
+    hosts : `~astropy.table.Table`
+        A table of the host sources, with ``x`` and ``y`` columns of
+        their positions in pixels and, if ``radius_unit='r_eff'``, an
+        ``r_eff`` column of their positive effective radii in pixels
+        (e.g., a table made by `make_galaxy_sources`). These columns
+        must not have units.
+
+    n_per_host : int
+        The number of sources to place around each host.
+
+    radius : float, 1D array_like, or distribution
+        The distance of each source from its host center, in the units
+        set by ``radius_unit``. It is a number, which is used for every
+        source, a list or 1D array with one value for each source, or a
+        distribution that the values are drawn from (see ``params`` in
+        `make_sources`). The values must be positive.
+
+    radius_unit : {'pixel', 'r_eff'}, optional
+        The unit of ``radius``. With ``'r_eff'``, the distance is in
+        units of the ``r_eff`` value of each host.
+
+    params : dict-like or `None`, optional
+        A dictionary that maps the names of model parameters to their
+        values, with one value for each source, as for `make_sources`.
+        The names ``id``, ``x``, ``y``, and ``host_id`` cannot be used,
+        and ``kind`` cannot be used if ``kind`` is given.
+
+    kind : str or `None`, optional
+        A label for the population, e.g., ``'star_on_galaxy'``. If not
+        `None`, a ``'kind'`` column filled with this value is added as
+        the last column (see `make_sources`).
+
+    rng : `None`, int, or `numpy.random.Generator`, optional
+        The random number generator, or the seed used to create one,
+        as for `make_sources`. The distances are drawn first, then the
+        angles and the parameters in ``params``.
+
+    Returns
+    -------
+    table : `~astropy.table.QTable`
+        A table with the columns ``id``, ``x``, ``y``, and ``host_id``,
+        followed by one column for each ``params`` key and, if ``kind``
+        is given, a ``kind`` column. The sources of each host are in
+        consecutive rows, in the order of the hosts. The ``host_id`` is
+        the value in the ``id`` column of ``hosts`` if it has one, and
+        the 1-based row number of the host otherwise.
+
+    Raises
+    ------
+    TypeError
+        If ``hosts`` is not an `~astropy.table.Table`, if a position
+        or ``r_eff`` column of ``hosts`` is masked or does not contain
+        real numbers, if ``n_per_host`` is not an integer, if ``kind``
+        is not a string, if ``params`` is not a dictionary or other
+        mapping, or if a value of ``radius`` or ``params`` is not a
+        number, a list or array of numbers, or a distribution.
+
+    ValueError
+        If ``hosts`` does not have the required columns, if they have
+        units or nonfinite values, if an ``r_eff`` value is not positive
+        when ``radius_unit='r_eff'``, if ``radius_unit`` is invalid, if
+        ``n_per_host`` is negative, if a ``radius`` value is not
+        positive, if a value is not finite, if an array or a
+        distribution does not give one value for each source, or if a
+        ``params`` key is the name of another column.
+
+    See Also
+    --------
+    make_sources, make_pair_sources
+
+    Examples
+    --------
+    >>> from astropy.table import QTable
+    >>> from photutils.simulation import Uniform, make_satellite_sources
+    >>> hosts = QTable({'x': [50.0, 150.0], 'y': [60.0, 40.0],
+    ...                 'r_eff': [5.0, 8.0]})
+    >>> stars = make_satellite_sources(hosts, 3, radius=Uniform(0.5, 2.5),
+    ...                                radius_unit='r_eff',
+    ...                                params={'flux': Uniform(5, 300)},
+    ...                                rng=0)
+    >>> print(stars.colnames)
+    ['id', 'x', 'y', 'host_id', 'flux']
+    >>> print(stars['host_id'].tolist())
+    [1, 1, 1, 2, 2, 2]
+    """
+    if not isinstance(hosts, Table):
+        msg = 'hosts must be an astropy Table'
+        raise TypeError(msg)
+    n_per_host = validate_int(n_per_host, 'n_per_host', minimum=0)
+    validate_choice(radius_unit, 'radius_unit', ('pixel', 'r_eff'))
+    if 'x' not in hosts.colnames or 'y' not in hosts.colnames:
+        msg = 'hosts must have "x" and "y" columns'
+        raise ValueError(msg)
+    if radius_unit == 'r_eff' and 'r_eff' not in hosts.colnames:
+        msg = 'hosts must have an "r_eff" column if radius_unit is "r_eff"'
+        raise ValueError(msg)
+    columns = {}
+    for name in ('x', 'y', 'r_eff') if radius_unit == 'r_eff' else ('x', 'y'):
+        if getattr(hosts[name], 'unit', None) is not None:
+            msg = f'hosts column "{name}" must not have units'
+            raise ValueError(msg)
+        values = validate_plain_array(hosts[name].value,
+                                      f'hosts column "{name}"')
+        if not np.all(np.isfinite(values)):
+            msg = f'hosts column "{name}" must contain only finite values'
+            raise ValueError(msg)
+        if name == 'r_eff' and np.any(values <= 0):
+            msg = 'hosts column "r_eff" must contain only positive values'
+            raise ValueError(msg)
+        columns[name] = values.astype(float)
+
+    names = ('id', 'x', 'y', 'host_id', *_validate_kind(kind))
+    n_hosts = len(hosts)
+    n_sources = n_hosts * n_per_host
+    params = _validate_params(params, names, n_sources)
+
+    rng = np.random.default_rng(rng)
+    host_index = np.repeat(np.arange(n_hosts), n_per_host)
+    radii = _sample_values(radius, 'radius', n_sources, rng, positive=True)
+    if radius_unit == 'r_eff':
+        radii *= columns['r_eff'][host_index]
+    angles = rng.uniform(0, 2 * np.pi, n_sources)
+
+    if 'id' in hosts.colnames:
+        host_ids = np.asarray(hosts['id'])
+    else:
+        host_ids = np.arange(n_hosts) + 1
+
+    sources = QTable()
+    sources.meta.update(_get_meta())  # keep sources.meta type
+    sources['id'] = np.arange(n_sources) + 1
+    sources['x'] = columns['x'][host_index] + radii * np.cos(angles)
+    sources['y'] = columns['y'][host_index] + radii * np.sin(angles)
+    sources['host_id'] = host_ids[host_index]
     for name, value in params.items():
         sources[name] = _sample_values(value, f'params[{name!r}]', n_sources,
                                        rng)
