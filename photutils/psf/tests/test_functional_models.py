@@ -652,6 +652,67 @@ class TestGaussianPRFRotated:
         assert_allclose(result.value, model1(xx, yy), rtol=1e-12)
 
 
+@pytest.mark.parametrize('grid_shape', [(9, 13), (25, 25), (2, 2), (1, 7),
+                                        (5, 1)])
+def test_gaussian_prf_stacked_grids(grid_shape):
+    """
+    Test that many rotated sources evaluated at once on a stack of pixel
+    grids, input as separate x and y axes, give the same values as one
+    source at a time.
+    """
+    rng = np.random.default_rng(0)
+    n_sources = 12
+    ny, nx = grid_shape
+    names = ('flux', 'x_0', 'y_0', 'x_fwhm', 'y_fwhm', 'theta')
+    ranges = ((1, 5), (20, 80), (20, 80), (2, 5), (2, 5), (0, 180))
+    params = [rng.uniform(*limits, n_sources) for limits in ranges]
+    xmin = np.ceil(params[1] - nx / 2)
+    ymin = np.ceil(params[2] - ny / 2)
+    xx = xmin[:, np.newaxis, np.newaxis] + np.arange(nx)
+    yy = ymin[:, np.newaxis, np.newaxis] + np.arange(ny)[:, np.newaxis]
+    stacked = GaussianPRF().evaluate(
+        xx, yy, *(param[:, np.newaxis, np.newaxis] for param in params))
+    assert stacked.shape == (n_sources, ny, nx)
+
+    for index in range(n_sources):
+        kwargs = {name: param[index]
+                  for name, param in zip(names, params, strict=True)}
+        expected = GaussianPRF(**kwargs)(*np.broadcast_arrays(xx[index],
+                                                              yy[index]))
+        assert_allclose(stacked[index], expected, rtol=1e-13, atol=1e-16)
+
+    # The same values are given for a full grid of each source
+    full = GaussianPRF().evaluate(
+        *np.broadcast_arrays(xx, yy),
+        *(param[:, np.newaxis, np.newaxis] for param in params))
+    assert_allclose(full, stacked, rtol=1e-13, atol=1e-16)
+
+
+def test_gaussian_prf_stacked_grids_general():
+    """
+    Test stacks of pixel grids that do not have a spacing of one pixel
+    or that have nonfinite positions, which are evaluated for each
+    pixel.
+    """
+    xx = np.array([10.0, 11.5, 13.0, 14.0]) + np.zeros((3, 1, 1))
+    yy = (np.arange(8.0, 13.0)[:, np.newaxis] + np.zeros((3, 1, 1)))
+    params = [np.full((3, 1, 1), value)
+              for value in (5.0, 12.0, 10.0, 3.0, 4.0)]
+    theta = np.array([20.0, 50.0, 110.0])[:, np.newaxis, np.newaxis]
+    stacked = GaussianPRF().evaluate(xx, yy, *params, theta)
+    for index in range(3):
+        model = GaussianPRF(flux=5.0, x_0=12.0, y_0=10.0, x_fwhm=3.0,
+                            y_fwhm=4.0, theta=theta[index, 0, 0])
+        expected = model(*np.broadcast_arrays(xx[index], yy[index]))
+        assert_allclose(stacked[index], expected, rtol=1e-13, atol=1e-16)
+
+    xx = np.arange(10.0, 15.0) + np.zeros((3, 1, 1))
+    xx[1, 0, 2] = np.nan
+    stacked = GaussianPRF().evaluate(xx, yy, *params, theta)
+    assert np.all(np.isnan(stacked[1, :, 2]))
+    assert np.all(np.isfinite(stacked[[0, 2]]))
+
+
 def test_gaussian_prf_sums():
     """
     Test that subpixel accuracy of Gaussian PRFs by checking the sum of
