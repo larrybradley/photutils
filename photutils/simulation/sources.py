@@ -25,7 +25,7 @@ __all__ = ['make_galaxy_sources', 'make_source_models', 'make_sources']
 
 
 def make_sources(n_sources, *, shape=None, params=None, density=None,
-                 min_separation=0, border=0, rng=None):
+                 min_separation=0, border=0, kind=None, rng=None):
     """
     Make a table of simulated sources with random positions and model
     parameters.
@@ -76,8 +76,9 @@ def make_sources(n_sources, *, shape=None, params=None, density=None,
         column in the order of the dictionary. The name ``id`` cannot be
         used because it is the name of the ID column. If ``shape`` is
         given, ``x`` and ``y`` also cannot be used because they are the
-        names of the position columns. If `None`, no parameters other
-        than the positions are made.
+        names of the position columns, and if ``kind`` is given,
+        ``kind`` cannot be used. If `None`, no parameters other than the
+        positions are made.
 
     density : 2D `~numpy.ndarray`, 2D `~astropy.modeling.Model`, \
             callable, or `None`, optional
@@ -137,6 +138,13 @@ def make_sources(n_sources, *, shape=None, params=None, density=None,
         - 0.5)``, so the border has the same width on both sides of each
         axis. This keyword is ignored if ``shape`` is `None`.
 
+    kind : str or `None`, optional
+        A label for the source population, e.g., ``'star'``. If not
+        `None`, a ``'kind'`` column filled with this value is added
+        as the last column. The label identifies the population when
+        the tables of several populations are stacked, e.g., with
+        `~astropy.table.vstack`.
+
     rng : `None`, int, or `numpy.random.Generator`, optional
         The random number generator, or the seed used to create one. An
         int (e.g., ``rng=0``) seeds a new `numpy.random.Generator`, so
@@ -158,13 +166,15 @@ def make_sources(n_sources, *, shape=None, params=None, density=None,
     table : `~astropy.table.QTable`
         A table containing the model parameters of the generated
         sources. The table will also contain an ``'id'`` column with
-        unique source IDs and, if ``shape`` is given, ``'x'`` and
-        ``'y'`` columns with the source positions in pixels.
+        unique source IDs, if ``shape`` is given, ``'x'`` and ``'y'``
+        columns with the source positions in pixels, and if ``kind`` is
+        given, a last ``'kind'`` column.
 
     Raises
     ------
     TypeError
-        If ``n_sources`` is not an integer, if ``shape`` is not an
+        If ``kind`` is not a string, if ``n_sources`` is not an
+        integer, if ``shape`` is not an
         integer or a pair of integers, if ``border`` is not an integer
         or a pair of integers, if ``min_separation`` is not a real
         number, if ``params`` is not a dictionary or other mapping, if a
@@ -179,7 +189,8 @@ def make_sources(n_sources, *, shape=None, params=None, density=None,
         sources within the given ``shape``, if a ``shape`` value is
         smaller than 1, if a ``border`` value is negative, if
         ``min_separation`` is negative or not finite, if a ``params``
-        key is ``id`` (or, with ``shape``, is ``x`` or ``y``), if a
+        key is ``id`` (or, with ``shape``, is ``x`` or ``y``, or, with
+        ``kind``, is ``kind``), if a
         ``params`` number is not finite, if an array or a distribution
         does not give one finite value for each source, if ``density``
         is given without ``shape``, if ``density`` is a model that is
@@ -277,6 +288,7 @@ def make_sources(n_sources, *, shape=None, params=None, density=None,
         msg = 'density requires shape'
         raise ValueError(msg)
     names = ('id',) if shape is None else ('id', 'x', 'y')
+    names += _validate_kind(kind)
     params = _validate_params(params, names, n_sources)
 
     rng = np.random.default_rng(rng)
@@ -318,6 +330,8 @@ def make_sources(n_sources, *, shape=None, params=None, density=None,
             msg = f'params[{name!r}] must return {n_sources} finite {noun}'
             raise ValueError(msg)
         sources[name] = values
+
+    _add_kind_column(sources, kind)
 
     return sources
 
@@ -722,6 +736,51 @@ def _validate_column_units(model, sources, column_map):
             raise ValueError(msg)
 
 
+def _validate_kind(kind):
+    """
+    Validate the ``kind`` keyword of the source table functions.
+
+    Parameters
+    ----------
+    kind : str or `None`
+        The label of the source population.
+
+    Returns
+    -------
+    names : tuple of str
+        The name of the ``kind`` column if ``kind`` is not `None`, which
+        cannot be a ``params`` key, and otherwise an empty tuple.
+
+    Raises
+    ------
+    TypeError
+        If ``kind`` is not a string or `None`.
+    """
+    if kind is None:
+        return ()
+    if not isinstance(kind, str):
+        msg = 'kind must be a string'
+        raise TypeError(msg)
+    return ('kind',)
+
+
+def _add_kind_column(sources, kind):
+    """
+    Add a ``kind`` column filled with ``kind`` as the last column of a
+    table, if ``kind`` is not `None`.
+
+    Parameters
+    ----------
+    sources : `~astropy.table.QTable`
+        The table of sources, which is modified in place.
+
+    kind : str or `None`
+        The label of the source population.
+    """
+    if kind is not None:
+        sources['kind'] = np.full(len(sources), kind)
+
+
 def _validate_params(params, reserved, n_sources):
     """
     Validate the ``params`` input of `make_sources`.
@@ -733,8 +792,8 @@ def _validate_params(params, reserved, n_sources):
         distributions.
 
     reserved : tuple of str
-        The names of the ID and position columns, which cannot be
-        keys.
+        The names of the other output columns (e.g., the ID and
+        position columns), which cannot be keys.
 
     n_sources : int
         The number of sources.
@@ -764,7 +823,7 @@ def _validate_params(params, reserved, n_sources):
     for name, value in params.items():
         if name in reserved:
             msg = (f'params cannot contain {name!r} because it is the name '
-                   'of the ID or a position column')
+                   'of an output column')
             raise ValueError(msg)
         if not _is_distribution(value):
             value = _validate_param_values(value, f'params[{name!r}]',
