@@ -7,6 +7,37 @@ General
 New Features
 ^^^^^^^^^^^^
 
+- ``photutils.simulation``
+
+  - Added an ``n_nodes`` keyword to ``make_image`` that integrates the
+    model over each pixel, or over each cell of the ``oversample``
+    grid, with Gauss-Legendre nodes. [#XXXX]
+
+  - Added a ``kind`` keyword to ``make_sources`` that adds a column that
+    labels the source population. [#XXXX]
+
+  - Added ``make_pair_sources`` to make tables of close pairs of sources
+    with given separations and flux ratios. [#XXXX]
+
+  - Added ``make_satellite_sources`` to make tables of sources placed
+    around host sources, e.g., stars on galaxies. [#XXXX]
+
+  - Added a ``kernel`` keyword to ``make_gaussian_noise`` that makes
+    correlated noise, and a ``noise_correlation_factor`` function that
+    gives the factor by which correlated noise increases the noise of a
+    sum over many pixels. [#XXXX]
+
+  - Added ``optimal_snr`` to compute the matched-filter signal-to-noise
+    ratio of simulated sources. [#XXXX]
+
+  - Added ``match_segments``, ``match_sources``, ``completeness``, and
+    ``false_detection_rate`` to measure the completeness and the false
+    detections of source detection methods with simulated images.
+    [#XXXX]
+
+  - Added ``make_cosmic_ray_image`` to make images of cosmic ray tracks
+    and their masks. [#XXXX]
+
 Bug Fixes
 ^^^^^^^^^
 
