@@ -735,3 +735,39 @@ def test_make_source_models_column_map_invalid():
     match = 'sources must be a QTable when its columns have units'
     with pytest.raises(ValueError, match=match):
         make_source_models(model, sources, column_map={'flux': 'length'})
+
+
+def test_make_sources_kind():
+    """
+    Test that ``kind`` adds a last column and does not change the other
+    columns.
+    """
+    params = {'flux': Uniform(1, 2)}
+    sources = make_sources(5, shape=(50, 50), params=params, kind='star',
+                           rng=0)
+    assert sources.colnames == ['id', 'x', 'y', 'flux', 'kind']
+    assert_equal(sources['kind'], 'star')
+    expected = make_sources(5, shape=(50, 50), params=params, rng=0)
+    for name in expected.colnames:
+        assert_equal(sources[name], expected[name])
+
+    sources = make_sources(3, params=params, kind='galaxy', rng=0)
+    assert sources.colnames == ['id', 'flux', 'kind']
+
+    sources = make_sources(0, shape=(50, 50), kind='star')
+    assert sources.colnames == ['id', 'x', 'y', 'kind']
+    assert len(sources) == 0
+
+
+def test_make_sources_kind_inputs():
+    match = 'kind must be a string'
+    with pytest.raises(TypeError, match=match):
+        make_sources(3, kind=1)
+
+    match = "params cannot contain 'kind' because it is the name of an output"
+    with pytest.raises(ValueError, match=match):
+        make_sources(3, params={'kind': 1.0}, kind='star')
+
+    # Without kind, the name can be a parameter
+    sources = make_sources(3, params={'kind': 1.0})
+    assert_equal(sources['kind'], 1.0)
