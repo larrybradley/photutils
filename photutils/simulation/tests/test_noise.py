@@ -6,10 +6,12 @@ Tests for the noise module.
 import astropy.units as u
 import numpy as np
 import pytest
+from astropy.convolution import Box2DKernel, Gaussian2DKernel
 from astropy.utils.masked import Masked
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_equal
 
-from photutils.simulation import apply_poisson_noise, make_gaussian_noise
+from photutils.simulation import (apply_poisson_noise, make_gaussian_noise,
+                                  noise_correlation_factor)
 
 
 def test_apply_poisson_noise():
@@ -255,3 +257,95 @@ def test_make_gaussian_noise_seed():
     image1 = make_gaussian_noise(shape, sigma=2.0, rng=12345)
     image2 = make_gaussian_noise(shape, sigma=2.0, rng=12345)
     assert_allclose(image1, image2)
+
+
+def test_make_gaussian_noise_no_kernel_unchanged():
+    """
+    Test that the default output is the white noise of the generator.
+    """
+    noise = make_gaussian_noise((50, 60), sigma=2.0, mean=1.0, rng=0)
+    expected = np.random.default_rng(0).normal(1.0, 2.0, (50, 60))
+    assert_equal(noise, expected)
+    noise = make_gaussian_noise((50, 60), sigma=2.0, mean=1.0, kernel=None,
+                                rng=0)
+    assert_equal(noise, expected)
+
+
+def test_make_gaussian_noise_kernel_std():
+    """
+    Test that correlated noise keeps the per-pixel standard deviation,
+    including at the image edges.
+    """
+    kernel = Gaussian2DKernel(1.5)
+    noise = make_gaussian_noise((512, 512), sigma=2.0, mean=5.0,
+                                kernel=kernel, rng=0)
+    assert noise.shape == (512, 512)
+    assert_allclose(np.mean(noise), 5.0, atol=0.1)
+    assert_allclose(np.std(noise), 2.0, rtol=0.03)
+    frame = np.concatenate([noise[:5].ravel(), noise[-5:].ravel(),
+                            noise[:, :5].ravel(), noise[:, -5:].ravel()])
+    assert_allclose(np.std(frame), 2.0, rtol=0.05)
+
+    # Neighboring pixels are correlated
+    corr = np.corrcoef(noise[:, :-1].ravel(), noise[:, 1:].ravel())[0, 1]
+    assert corr > 0.5
+
+    # An array kernel gives the same result as a Kernel2D
+    noise2 = make_gaussian_noise((512, 512), sigma=2.0, mean=5.0,
+                                 kernel=kernel.array, rng=0)
+    assert_allclose(noise2, noise)
+
+
+def test_make_gaussian_noise_kernel_2d_sigma():
+    sigma = np.ones((400, 400))
+    sigma[:, 200:] = 4.0
+    noise = make_gaussian_noise(sigma.shape, sigma=sigma,
+                                kernel=Gaussian2DKernel(1.0), rng=0)
+    assert_allclose(np.std(noise[:, :190]), 1.0, rtol=0.05)
+    assert_allclose(np.std(noise[:, 210:]), 4.0, rtol=0.05)
+
+
+def test_noise_correlation_factor():
+    assert noise_correlation_factor(Box2DKernel(3)) == 3.0
+    assert noise_correlation_factor(np.array([[0, 2.0, 0]])) == 1.0
+    assert_allclose(noise_correlation_factor(Gaussian2DKernel(2.0)),
+                    2 * np.sqrt(np.pi) * 2.0, rtol=0.02)
+
+
+def test_correlated_noise_block_sums():
+    """
+    Test that the noise correlation factor gives the noise of the sum
+    over a region much larger than the kernel.
+    """
+    kernel = Gaussian2DKernel(1.5)
+    sigma = 2.0
+    size = 16
+    noise = make_gaussian_noise((1024, 1024), sigma=sigma, kernel=kernel,
+                                rng=1)
+    blocks = noise.reshape(1024 // size, size, 1024 // size, size)
+    sums = blocks.sum(axis=(1, 3))
+    ratio = np.std(sums) / (size * sigma)
+    assert_allclose(ratio, noise_correlation_factor(kernel), rtol=0.15)
+
+
+@pytest.mark.parametrize('kernel', [np.ones(3), np.full((3, 3), np.nan),
+                                    np.zeros((3, 3))])
+def test_noise_kernel_inputs(kernel):
+    match = 'kernel must (be a 2D array|have only finite values)'
+    with pytest.raises(ValueError, match=match):
+        make_gaussian_noise((10, 10), sigma=1.0, kernel=kernel)
+    with pytest.raises(ValueError, match=match):
+        noise_correlation_factor(kernel)
+
+
+@pytest.mark.parametrize('kernel', [
+    np.ma.array(np.ones((3, 3)), mask=np.eye(3, dtype=bool)),
+    Masked(np.ones((3, 3)), mask=np.eye(3, dtype=bool)),
+    np.ones((3, 3)) * u.m,
+    np.ones((3, 3), dtype=complex),
+])
+def test_noise_kernel_types(kernel):
+    with pytest.raises(TypeError, match='kernel must'):
+        noise_correlation_factor(kernel)
+    with pytest.raises(TypeError, match='kernel must'):
+        make_gaussian_noise((10, 10), sigma=1.0, kernel=kernel)

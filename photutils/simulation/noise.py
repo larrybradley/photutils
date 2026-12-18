@@ -5,10 +5,12 @@ Tools for including noise in simulated data.
 
 import numpy as np
 
-from photutils.utils._validation import (as_pair, validate_number,
-                                         validate_plain_array, validate_real)
+from photutils.utils._validation import (as_pair, validate_array,
+                                         validate_number, validate_plain_array,
+                                         validate_real)
 
-__all__ = ['apply_poisson_noise', 'make_gaussian_noise']
+__all__ = ['apply_poisson_noise', 'make_gaussian_noise',
+           'noise_correlation_factor']
 
 
 def apply_poisson_noise(data, *, rng=None):
@@ -103,12 +105,13 @@ def apply_poisson_noise(data, *, rng=None):
     return counts
 
 
-def make_gaussian_noise(shape, *, sigma, mean=0.0, rng=None):
+def make_gaussian_noise(shape, *, sigma, mean=0.0, kernel=None, rng=None):
     r"""
     Make an image of Gaussian noise.
 
     Each pixel is an independent random sample from a Gaussian
-    distribution with the given mean and standard deviation.
+    distribution with the given mean and standard deviation, unless
+    ``kernel`` is input to make correlated noise.
 
     For Poisson noise, use `~photutils.simulation.apply_poisson_noise`
     on an image of expected counts (e.g., sources plus a background).
@@ -133,6 +136,19 @@ def make_gaussian_noise(shape, *, sigma, mean=0.0, rng=None):
         The mean of the Gaussian distribution. A nonzero mean adds a
         constant background level to the noise.
 
+    kernel : 2D array or `~astropy.convolution.Kernel2D`, optional
+        The kernel used to correlate the noise. If not `None`, white
+        noise is convolved with ``kernel`` and rescaled so that the
+        standard deviation of each pixel is still ``sigma``. This
+        mimics images that were resampled or combined, e.g., by
+        drizzling, where neighboring pixels share noise. The standard
+        deviation of each pixel then understates the noise of a sum over
+        many pixels (see `noise_correlation_factor`). The white noise is
+        made larger than the image and the convolution uses only the
+        pixels that are fully covered, so the pixels at the image edges
+        have the same noise as the others. The kernel values must be
+        finite, with at least one nonzero value.
+
     rng : `None`, int, or `numpy.random.Generator`, optional
         The random number generator, or the seed used to create one.
         An int (e.g., ``rng=0``) seeds a new `numpy.random.Generator`,
@@ -155,17 +171,21 @@ def make_gaussian_noise(shape, *, sigma, mean=0.0, rng=None):
         If ``shape`` is not an integer or a pair of integers, if
         ``sigma`` is not a real number or an array of real numbers, if
         ``sigma`` is a masked array or a `~astropy.units.Quantity`, or
-        if ``mean`` is not a real number.
+        if ``mean`` is not a real number, or if ``kernel`` is a masked
+        array or a `~astropy.units.Quantity` or does not contain real
+        numbers.
 
     ValueError
         If ``shape`` does not have one or two elements, if a ``shape``
         value is smaller than 1, if ``sigma`` has any negative or
         nonfinite values, if ``sigma`` is an array that does not have
-        the shape of the image, or if ``mean`` is not finite.
+        the shape of the image, if ``mean`` is not finite, or if
+        ``kernel`` is not a 2D array, has a nonfinite value, or has no
+        nonzero value.
 
     See Also
     --------
-    apply_poisson_noise
+    apply_poisson_noise, noise_correlation_factor
 
     Examples
     --------
@@ -200,7 +220,127 @@ def make_gaussian_noise(shape, *, sigma, mean=0.0, rng=None):
             msg = 'sigma must contain only finite nonnegative values'
             raise ValueError(msg)
     mean = validate_real(mean, 'mean')
+    if kernel is not None:
+        kernel = _kernel_array(kernel)
 
     rng = np.random.default_rng(rng)
 
-    return rng.normal(loc=mean, scale=sigma, size=shape)
+    if kernel is None:
+        return rng.normal(loc=mean, scale=sigma, size=shape)
+    return mean + sigma * _correlated_noise(shape, kernel, rng)
+
+
+def noise_correlation_factor(kernel):
+    """
+    Calculate the noise correlation factor of a kernel.
+
+    White noise that is convolved with ``kernel`` and rescaled to a
+    standard deviation ``sigma`` in each pixel (as
+    `make_gaussian_noise` does) has a larger standard deviation on
+    scales larger than the kernel than ``sigma`` predicts. The standard
+    deviation of the sum of the noise over a region much larger than
+    the kernel is this factor times that of independent noise with the
+    same ``sigma``. The factor is ``abs(sum(kernel)) /
+    sqrt(sum(kernel**2))``. It is 1 for a kernel with a single nonzero
+    value, ``n`` for an ``n`` x ``n`` boxcar kernel, and about ``2 *
+    sqrt(pi) * s`` for a Gaussian kernel with a standard deviation of
+    ``s`` pixels. To estimate the photometric error of a large aperture
+    from the per-pixel standard deviation, multiply it by this factor.
+
+    Parameters
+    ----------
+    kernel : 2D `~numpy.ndarray` or `~astropy.convolution.Kernel2D`
+        The kernel.
+
+    Returns
+    -------
+    factor : float
+        The noise correlation factor.
+
+    Raises
+    ------
+    TypeError
+        If ``kernel`` is a masked array or a `~astropy.units.Quantity`,
+        or if it does not contain real numbers.
+
+    ValueError
+        If ``kernel`` is not a 2D array, has a nonfinite value, or has
+        no nonzero value.
+
+    See Also
+    --------
+    make_gaussian_noise
+
+    Examples
+    --------
+    >>> from astropy.convolution import Box2DKernel
+    >>> from photutils.simulation import noise_correlation_factor
+    >>> print(noise_correlation_factor(Box2DKernel(3)))
+    3.0
+    """
+    kernel = _kernel_array(kernel)
+    return float(np.abs(np.sum(kernel)) / np.sqrt(np.sum(kernel**2)))
+
+
+def _kernel_array(kernel):
+    """
+    Return a kernel as a 2D float array.
+
+    Parameters
+    ----------
+    kernel : 2D `~numpy.ndarray` or `~astropy.convolution.Kernel2D`
+        The kernel.
+
+    Returns
+    -------
+    kernel : 2D `~numpy.ndarray`
+        The kernel array.
+
+    Raises
+    ------
+    TypeError
+        If ``kernel`` is a masked array or a `~astropy.units.Quantity`,
+        or if it does not contain real numbers.
+
+    ValueError
+        If ``kernel`` is not a 2D array, has a nonfinite value, or has
+        no nonzero value.
+    """
+    kernel = validate_plain_array(getattr(kernel, 'array', kernel), 'kernel')
+    kernel = validate_array(kernel.astype(float), 'kernel')
+    if not np.all(np.isfinite(kernel)) or not np.any(kernel):
+        msg = ('kernel must have only finite values and at least one '
+               'nonzero value')
+        raise ValueError(msg)
+    return kernel
+
+
+def _correlated_noise(shape, kernel, rng):
+    """
+    Make correlated Gaussian noise with zero mean and a standard
+    deviation of 1 in each pixel.
+
+    Parameters
+    ----------
+    shape : 2-tuple of int
+        The shape of the output image.
+
+    kernel : 2D `~numpy.ndarray`
+        The kernel used to correlate the noise.
+
+    rng : `numpy.random.Generator`
+        The random number generator.
+
+    Returns
+    -------
+    image : 2D `~numpy.ndarray`
+        The correlated noise.
+    """
+    # scipy.signal is slow to import, so it is imported only when needed
+    from scipy.signal import fftconvolve
+
+    padded_shape = (shape[0] + kernel.shape[0] - 1,
+                    shape[1] + kernel.shape[1] - 1)
+    white = rng.standard_normal(padded_shape)
+    kernel = kernel / np.sqrt(np.sum(kernel**2))
+    return fftconvolve(white, kernel, mode='valid')
