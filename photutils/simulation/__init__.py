@@ -9,6 +9,7 @@ The simulations are simple and idealized. They are not a substitute for
 an instrument simulator that models a specific telescope and detector.
 """
 
+from .cosmic_rays import *  # noqa: F403
 from .distributions import *  # noqa: F403
 from .images import *  # noqa: F403
 from .models import *  # noqa: F403

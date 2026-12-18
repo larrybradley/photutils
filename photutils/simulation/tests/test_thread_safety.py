@@ -16,7 +16,8 @@ from astropy.modeling.models import Moffat2D
 from astropy.table import QTable
 from numpy.testing import assert_equal
 
-from photutils.simulation import (Uniform, make_gaussian_noise, make_image,
+from photutils.simulation import (Uniform, make_cosmic_ray_image,
+                                  make_gaussian_noise, make_image,
                                   make_sources)
 from photutils.simulation._positions import make_random_xycoords
 
@@ -130,6 +131,37 @@ def test_concurrent_make_random_xycoords():
 
     def task():
         return make_random_xycoords(100, (0, 500), (0, 300), **kwargs)
+
+    for result in _run_concurrently(task):
+        assert_equal(result, expected)
+
+
+def test_concurrent_make_cosmic_ray_image():
+    """
+    Test that concurrent seeded make_cosmic_ray_image calls return
+    results identical to a serial call.
+    """
+    expected_image, expected_mask = make_cosmic_ray_image((100, 100), 10,
+                                                          rng=3)
+
+    def task():
+        return make_cosmic_ray_image((100, 100), 10, rng=3)
+
+    for image, mask in _run_concurrently(task):
+        assert_equal(image, expected_image)
+        assert_equal(mask, expected_mask)
+
+
+def test_concurrent_correlated_noise():
+    """
+    Test that concurrent seeded make_gaussian_noise calls with a kernel
+    return results identical to a serial call.
+    """
+    kernel = np.ones((3, 3))
+    expected = make_gaussian_noise((60, 60), sigma=1.0, kernel=kernel, rng=5)
+
+    def task():
+        return make_gaussian_noise((60, 60), sigma=1.0, kernel=kernel, rng=5)
 
     for result in _run_concurrently(task):
         assert_equal(result, expected)
