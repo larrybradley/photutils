@@ -1,0 +1,124 @@
+.. doctest-skip-all
+
+.. _whatsnew-3.3:
+
+****************************
+What's New in Photutils 3.3?
+****************************
+
+Here we highlight some of the new functionality of the 3.3 release.
+In addition to these changes, Photutils 3.3 includes several
+smaller improvements and bug fixes, which are described in the full
+:ref:`changelog`.
+
+.. contents::
+   :local:
+   :depth: 2
+
+
+Measuring Detection Completeness with Simulated Images
+======================================================
+
+The new `~photutils.simulation.match_segments` and
+`~photutils.simulation.match_sources` functions match the results
+of a source detection method to the input sources of a simulated
+image. Each detection is credited to only one input source, the
+brightest one, so a blend of several sources counts as one detection.
+`~photutils.simulation.completeness` then gives the fraction of the
+sources that were detected in bins of any source property, with
+Wilson score intervals, and `~photutils.simulation.false_detection_rate`
+runs a detection method on images of pure noise.
+
+The new `~photutils.simulation.optimal_snr` function gives the
+matched-filter signal-to-noise ratio of each source, which does not
+depend on the detection method, so it is the quantity to measure
+completeness against::
+
+    >>> import numpy as np
+    >>> from photutils.psf import CircularGaussianPRF
+    >>> from photutils.segmentation import detect_sources
+    >>> from photutils.simulation import (LogUniform, completeness,
+    ...                                   make_gaussian_noise, make_image,
+    ...                                   make_sources, match_segments,
+    ...                                   optimal_snr)
+    >>> shape = (512, 512)
+    >>> psf_model = CircularGaussianPRF(fwhm=2.0)
+    >>> stars = make_sources(200, shape=shape,
+    ...                      params={'flux': LogUniform(5, 300)},
+    ...                      min_separation=6, border=10, rng=0)
+    >>> data = make_image(shape, psf_model, stars)
+    >>> data += make_gaussian_noise(shape, sigma=1.0, rng=1)
+    >>> stars['snr'] = optimal_snr(psf_model, stars, np.ones(shape))
+    >>> segm = detect_sources(data, threshold=3.0, n_pixels=5)
+    >>> result = match_segments(segm, stars)
+    >>> tbl = completeness(result['detected'], result['snr'],
+    ...                    [2, 5, 10, 20, 50, 1000])
+
+See :ref:`simulation-completeness` for a complete example.
+
+
+Close Pairs and Sources Around Hosts
+====================================
+
+The new `~photutils.simulation.make_pair_sources` function makes
+tables of close pairs of sources with given separations and flux
+ratios, and `~photutils.simulation.make_satellite_sources` places
+sources around host sources, e.g., faint stars on bright galaxies.
+These are the cases where source detection and deblending are hardest.
+The new ``kind`` keyword of these functions and of
+`~photutils.simulation.make_sources` adds a column that labels the
+population, so the tables of several populations can be stacked into
+one catalog of the input sources::
+
+    >>> from photutils.simulation import Uniform, make_pair_sources
+    >>> pairs = make_pair_sources(20, shape=(512, 512),
+    ...                           separation=Uniform(2, 6),
+    ...                           flux=LogUniform(200, 2000),
+    ...                           flux_ratio=Uniform(0.1, 1), kind='pair',
+    ...                           rng=0)
+
+
+Correlated Noise
+================
+
+The new ``kernel`` keyword of `~photutils.simulation.make_gaussian_noise`
+makes correlated noise, as in images that were resampled or combined.
+The noise in each pixel keeps the standard deviation ``sigma``. The new
+`~photutils.simulation.noise_correlation_factor` function gives the
+factor by which the noise of a sum over a large region exceeds that of
+independent noise::
+
+    >>> from astropy.convolution import Gaussian2DKernel
+    >>> from photutils.simulation import noise_correlation_factor
+    >>> kernel = Gaussian2DKernel(1.0)
+    >>> noise = make_gaussian_noise((512, 512), sigma=2.0, kernel=kernel,
+    ...                             rng=0)
+    >>> print(f'{noise_correlation_factor(kernel):.2f}')
+    3.54
+
+
+Gauss-Legendre Pixel Integration
+================================
+
+The new ``n_nodes`` keyword of `~photutils.simulation.make_image`
+integrates the model over each pixel with Gauss-Legendre nodes. It
+is the most accurate way to render a smooth model that is evaluated
+at a point, such as `~photutils.psf.CircularGaussianPSF` or
+`~astropy.modeling.functional_models.Moffat2D`::
+
+    >>> from astropy.table import QTable
+    >>> from photutils.psf import CircularGaussianPSF
+    >>> star = QTable({'x': [20.3], 'y': [19.7], 'flux': [100.0]})
+    >>> data = make_image((41, 41), CircularGaussianPSF(fwhm=2.0), star,
+    ...                   n_nodes=4)
+
+
+Cosmic Rays
+===========
+
+The new `~photutils.simulation.make_cosmic_ray_image` function makes an
+image of cosmic ray tracks and a mask of the pixels that they affect,
+e.g., to test cosmic ray rejection::
+
+    >>> from photutils.simulation import make_cosmic_ray_image
+    >>> cosmic_rays, mask = make_cosmic_ray_image((512, 512), 20, rng=0)

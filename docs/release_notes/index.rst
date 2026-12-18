@@ -28,6 +28,7 @@ of changes.
 .. toctree::
     :maxdepth: 1
 
+    ../whats_new/3.3.rst
     ../whats_new/3.2.rst
 
 
