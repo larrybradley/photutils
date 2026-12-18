@@ -16,7 +16,8 @@ from scipy.spatial.distance import pdist
 from photutils.psf import CircularGaussianPSF
 from photutils.simulation import (LogNormal, LogUniform, Normal, PowerLaw,
                                   Uniform, make_galaxy_sources,
-                                  make_source_models, make_sources)
+                                  make_pair_sources, make_source_models,
+                                  make_sources)
 
 
 def test_make_sources():
@@ -771,3 +772,138 @@ def test_make_sources_kind_inputs():
     # Without kind, the name can be a parameter
     sources = make_sources(3, params={'kind': 1.0})
     assert_equal(sources['kind'], 1.0)
+
+
+def _pair_distances(sources):
+    """
+    Return the distance between the two sources of each pair.
+    """
+    return np.hypot(np.diff(sources['x'].reshape(-1, 2), axis=1)[:, 0],
+                    np.diff(sources['y'].reshape(-1, 2), axis=1)[:, 0])
+
+
+def _pair_midpoints(sources):
+    """
+    Return the (x, y) midpoint of each pair.
+    """
+    return np.column_stack([sources[name].reshape(-1, 2).mean(axis=1)
+                            for name in ('x', 'y')])
+
+
+def test_make_pair_sources_columns():
+    sources = make_pair_sources(4, shape=(100, 100), separation=3.0,
+                                flux=100.0, rng=0)
+    assert isinstance(sources, QTable)
+    assert sources.colnames == ['id', 'x', 'y', 'flux', 'pair_id']
+    assert len(sources) == 8
+    assert_equal(sources['id'], np.arange(1, 9))
+    assert_equal(sources['pair_id'], [1, 1, 2, 2, 3, 3, 4, 4])
+
+    sources = make_pair_sources(4, shape=(100, 100), separation=3.0,
+                                flux=100.0, params={'fwhm': 2.0},
+                                kind='pair', rng=0)
+    assert sources.colnames == ['id', 'x', 'y', 'flux', 'pair_id', 'fwhm',
+                                'kind']
+    assert_equal(sources['fwhm'], 2.0)
+    assert_equal(sources['kind'], 'pair')
+
+
+def test_make_pair_sources_geometry():
+    shape = (200, 300)
+    border = 10
+    sources = make_pair_sources(20, shape=shape, separation=4.0,
+                                flux=100.0, flux_ratio=0.5, border=border,
+                                rng=0)
+    assert_allclose(_pair_distances(sources), 4.0)
+    assert_equal(sources['flux'][::2], 100.0)
+    assert_allclose(sources['flux'][1::2], 50.0)
+
+    sources = make_pair_sources(20, shape=shape, separation=Uniform(2, 6),
+                                flux=LogUniform(10, 1000),
+                                flux_ratio=Uniform(0.1, 1), border=border,
+                                rng=1)
+    distances = _pair_distances(sources)
+    assert np.all((distances >= 2) & (distances < 6))
+    assert np.min(pdist(_pair_midpoints(sources))) >= 3 * distances.max()
+    for name, size in (('x', shape[1]), ('y', shape[0])):
+        assert np.all(sources[name] >= border - 0.5)
+        assert np.all(sources[name] <= size - border - 0.5)
+    ratios = sources['flux'][1::2] / sources['flux'][::2]
+    assert np.all((ratios >= 0.1) & (ratios < 1))
+
+    # The pairs have random orientations
+    angles = np.arctan2(np.diff(sources['y'].reshape(-1, 2), axis=1),
+                        np.diff(sources['x'].reshape(-1, 2), axis=1))
+    assert np.ptp(angles) > np.pi
+
+
+def test_make_pair_sources_per_pair_values():
+    sources = make_pair_sources(3, shape=(100, 100), separation=[2, 3, 4],
+                                flux=[10, 20, 30], flux_ratio=[1, 2, 3],
+                                params={'fwhm': np.arange(6.0)}, rng=0)
+    assert_allclose(_pair_distances(sources), [2, 3, 4])
+    assert_allclose(sources['flux'], [10, 10, 20, 40, 30, 90])
+    assert_equal(sources['fwhm'], np.arange(6.0))
+
+
+def test_make_pair_sources_rng():
+    kwargs = {'shape': (100, 100), 'separation': Uniform(2, 5),
+              'flux': Uniform(10, 100)}
+    sources1 = make_pair_sources(5, rng=0, **kwargs)
+    sources2 = make_pair_sources(5, rng=0, **kwargs)
+    assert_equal(sources1['x'], sources2['x'])
+    assert_equal(sources1['flux'], sources2['flux'])
+
+    rng = np.random.default_rng(0)
+    sources1 = make_pair_sources(5, rng=rng, **kwargs)
+    sources2 = make_pair_sources(5, rng=rng, **kwargs)
+    assert not np.any(sources1['x'] == sources2['x'])
+
+
+def test_make_pair_sources_zero():
+    sources = make_pair_sources(0, shape=(100, 100), separation=3.0,
+                                flux=100.0, params={'fwhm': Uniform(1, 2)},
+                                kind='pair')
+    assert sources.colnames == ['id', 'x', 'y', 'flux', 'pair_id', 'fwhm',
+                                'kind']
+    assert len(sources) == 0
+
+
+def test_make_pair_sources_inputs():
+    kwargs = {'shape': (100, 100), 'separation': 3.0, 'flux': 100.0}
+
+    for name, value in (('separation', 0), ('separation', -1.0),
+                        ('flux_ratio', np.nan), ('flux_ratio', 0),
+                        ('flux', np.inf)):
+        match = f'{name} must be'
+        with pytest.raises(ValueError, match=match):
+            make_pair_sources(3, **{**kwargs, name: value})
+
+    match = 'separation must be positive'
+    with pytest.raises(ValueError, match=match):
+        make_pair_sources(3, **{**kwargs, 'separation': Uniform(-2, -1)})
+
+    match = 'separation must be a number'
+    with pytest.raises(TypeError, match=match):
+        make_pair_sources(3, **{**kwargs, 'separation': (2, 6)})
+
+    match = 'separation must be a 1D array with one value for each of the 3 p'
+    with pytest.raises(ValueError, match=match):
+        make_pair_sources(3, **{**kwargs, 'separation': [2, 6]})
+
+    match = "params cannot contain 'pair_id'"
+    with pytest.raises(ValueError, match=match):
+        make_pair_sources(3, params={'pair_id': 1.0}, **kwargs)
+
+    match = "params cannot contain 'flux'"
+    with pytest.raises(ValueError, match=match):
+        make_pair_sources(3, params={'flux': 1.0}, **kwargs)
+
+    match = 'too large for the given shape'
+    with pytest.raises(ValueError, match=match):
+        make_pair_sources(3, **{**kwargs, 'separation': 200.0})
+
+    match = 'Unable to place 500 sources'
+    with pytest.raises(ValueError, match=match):
+        make_pair_sources(500, **{**kwargs, 'shape': (50, 50),
+                                  'separation': 5.0})

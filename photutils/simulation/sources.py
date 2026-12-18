@@ -21,7 +21,8 @@ from photutils.utils._validation import (as_pair, validate_int,
                                          validate_number, validate_plain_array,
                                          validate_real)
 
-__all__ = ['make_galaxy_sources', 'make_source_models', 'make_sources']
+__all__ = ['make_galaxy_sources', 'make_pair_sources', 'make_source_models',
+           'make_sources']
 
 
 def make_sources(n_sources, *, shape=None, params=None, density=None,
@@ -320,20 +321,237 @@ def make_sources(n_sources, *, shape=None, params=None, density=None,
         sources['y'] = y
 
     for name, value in params.items():
-        if not _is_distribution(value):
-            sources[name] = np.full(n_sources, value)
-            continue
-        values = validate_plain_array(_draw_samples(value, n_sources, rng),
-                                      f'params[{name!r}] values')
-        if values.shape != (n_sources,) or not np.all(np.isfinite(values)):
-            noun = 'value' if n_sources == 1 else 'values'
-            msg = f'params[{name!r}] must return {n_sources} finite {noun}'
-            raise ValueError(msg)
-        sources[name] = values
+        sources[name] = _sample_values(value, f'params[{name!r}]', n_sources,
+                                       rng)
 
     _add_kind_column(sources, kind)
 
     return sources
+
+
+def make_pair_sources(n_pairs, *, shape, separation, flux, flux_ratio=1.0,
+                      params=None, border=0, kind=None, rng=None):
+    """
+    Make a table of simulated close pairs of sources.
+
+    Each pair has two sources at a given separation and with a random
+    orientation. The table has two rows for each pair, and the two
+    rows of a pair have the same ``pair_id`` value. The pair midpoints
+    are uniformly distributed and are at least three times the largest
+    separation apart, so pairs never interleave. Both sources of every
+    pair lie inside the image, outside of the ``border``. Close pairs
+    are useful to test how well sources are deblended or detected when
+    they have a close neighbor.
+
+    Parameters
+    ----------
+    n_pairs : int
+        The number of pairs to generate.
+
+    shape : 2-tuple of int or int
+        The (ny, nx) shape of the image in which the pairs are placed.
+        If a single integer is provided, it is used for both dimensions.
+
+    separation : float, 1D array_like, or distribution
+        The separation in pixels between the two sources of each pair.
+        It is a number, which is used for every pair, a list or 1D array
+        with one value for each pair, or a distribution that the values
+        are drawn from (see ``params`` in `make_sources`). The values
+        must be positive. The largest drawn separation sets the spacing
+        of all of the pairs and the margin inside the ``border``, so
+        a distribution without an upper bound (e.g.,
+        `~photutils.simulation.Normal` without ``upper`` or
+        `~photutils.simulation.LogNormal`) can make the pairs fail to
+        fit for some values of ``rng``. A bounded distribution, such as
+        `~photutils.simulation.Uniform` or
+        `~photutils.simulation.LogUniform`, avoids this.
+
+    flux : float, 1D array_like, or distribution
+        The flux of the first source of each pair, as a number, a list
+        or 1D array with one value for each pair, or a distribution.
+
+    flux_ratio : float, 1D array_like, or distribution, optional
+        The flux of the second source of each pair divided by the flux
+        of the first, as a number, a list or 1D array with one value for
+        each pair, or a distribution. The values must be positive.
+
+    params : dict-like or `None`, optional
+        A dictionary that maps the names of other model parameters to
+        their values, with one value for each source (two for each
+        pair), as for `make_sources`. The names ``id``, ``x``, ``y``,
+        ``flux``, and ``pair_id`` cannot be used, and ``kind`` cannot be
+        used if ``kind`` is given.
+
+    border : int or 2-tuple of int, optional
+        The (ny, nx) size of the border around the image where no
+        sources are placed. If a single integer is provided, it is used
+        for both dimensions.
+
+    kind : str or `None`, optional
+        A label for the population, e.g., ``'pair'``. If not `None`, a
+        ``'kind'`` column filled with this value is added as the last
+        column (see `make_sources`).
+
+    rng : `None`, int, or `numpy.random.Generator`, optional
+        The random number generator, or the seed used to create one,
+        as for `make_sources`. The separations are drawn first, then
+        the pair midpoints, the orientations, the fluxes, the flux
+        ratios, and the parameters in ``params``.
+
+    Returns
+    -------
+    table : `~astropy.table.QTable`
+        A table with the columns ``id``, ``x``, ``y``, ``flux``, and
+        ``pair_id``, followed by one column for each ``params`` key and,
+        if ``kind`` is given, a ``kind`` column. Rows ``2k`` and ``2k +
+        1`` are the two sources of pair ``k + 1``.
+
+    Raises
+    ------
+    TypeError
+        If ``n_pairs`` is not an integer, if ``shape`` or ``border`` is
+        not an integer or a pair of integers, if ``kind`` is not a
+        string, if ``params`` is not a dictionary or other mapping, or
+        if a value of ``separation``, ``flux``, ``flux_ratio``, or
+        ``params`` is not a number, a list or array of numbers, or a
+        distribution.
+
+    ValueError
+        If ``n_pairs`` is negative, if a ``shape`` value is smaller than
+        1, if a ``border`` value is negative, if a ``separation`` or
+        ``flux_ratio`` value is not positive, if a value is not finite,
+        if an array or a distribution does not give one value for each
+        pair or source, if a ``params`` key is the name of another
+        column, if the border and the largest separation leave no room
+        for pairs within the given ``shape``, or if ``n_pairs`` pairs
+        cannot be placed.
+
+    See Also
+    --------
+    make_sources, make_satellite_sources
+
+    Examples
+    --------
+    >>> from photutils.simulation import (LogUniform, Uniform,
+    ...                                   make_pair_sources)
+    >>> sources = make_pair_sources(3, shape=(100, 100),
+    ...                             separation=Uniform(2, 5),
+    ...                             flux=LogUniform(100, 500),
+    ...                             flux_ratio=Uniform(0.1, 1), rng=0)
+    >>> print(sources.colnames)
+    ['id', 'x', 'y', 'flux', 'pair_id']
+    >>> print(len(sources))
+    6
+    """
+    n_pairs = validate_int(n_pairs, 'n_pairs', minimum=0)
+    shape = as_pair('shape', shape, minimum=1)
+    border = as_pair('border', border, minimum=0)
+    names = ('id', 'x', 'y', 'flux', 'pair_id', *_validate_kind(kind))
+    n_sources = 2 * n_pairs
+    params = _validate_params(params, names, n_sources)
+
+    rng = np.random.default_rng(rng)
+    separations = _sample_values(separation, 'separation', n_pairs, rng,
+                                 positive=True, noun='pairs')
+    max_separation = separations.max(initial=0.0)
+
+    # Pixel edges are at half-integer coordinates, and both sources of
+    # a pair must be inside the border
+    margin = 0.5 * max_separation
+    xrange = (border[1] - 0.5 + margin, shape[1] - border[1] - 0.5 - margin)
+    yrange = (border[0] - 0.5 + margin, shape[0] - border[0] - 0.5 - margin)
+    if xrange[0] >= xrange[1] or yrange[0] >= yrange[1]:
+        msg = 'border and separation are too large for the given shape'
+        raise ValueError(msg)
+    midpoints = make_random_xycoords(n_pairs, xrange, yrange,
+                                     min_separation=3 * max_separation,
+                                     rng=rng)
+    x_mid, y_mid = np.transpose(midpoints).reshape(2, n_pairs)
+    angles = rng.uniform(0, 2 * np.pi, n_pairs)
+    fluxes = _sample_values(flux, 'flux', n_pairs, rng, noun='pairs')
+    ratios = _sample_values(flux_ratio, 'flux_ratio', n_pairs, rng,
+                            positive=True, noun='pairs')
+
+    dx = 0.5 * separations * np.cos(angles)
+    dy = 0.5 * separations * np.sin(angles)
+
+    def interleave(first, second):  # numpydoc ignore=GL08
+        return np.column_stack((first, second)).ravel()
+
+    sources = QTable()
+    sources.meta.update(_get_meta())  # keep sources.meta type
+    sources['id'] = np.arange(n_sources) + 1
+    sources['x'] = interleave(x_mid - dx, x_mid + dx)
+    sources['y'] = interleave(y_mid - dy, y_mid + dy)
+    sources['flux'] = interleave(fluxes, fluxes * ratios)
+    sources['pair_id'] = np.repeat(np.arange(n_pairs) + 1, 2)
+    for name, value in params.items():
+        sources[name] = _sample_values(value, f'params[{name!r}]', n_sources,
+                                       rng)
+    _add_kind_column(sources, kind)
+
+    return sources
+
+
+def _sample_values(value, name, n_values, rng, *, positive=False,
+                   noun='sources'):
+    """
+    Return one value for each source from a number, an array, or a
+    distribution.
+
+    Parameters
+    ----------
+    value : float, 1D array_like, or distribution
+        The number, which is used for every source, the values of the
+        sources, or a distribution with a ``sample`` or ``rvs`` method
+        that the values are drawn from.
+
+    name : str
+        The name of the value used in the error messages.
+
+    n_values : int
+        The number of values.
+
+    rng : `numpy.random.Generator`
+        The random number generator.
+
+    positive : bool, optional
+        Whether the values must be positive.
+
+    noun : str, optional
+        The plural noun for the items in the error messages.
+
+    Returns
+    -------
+    values : 1D `~numpy.ndarray`
+        The ``n_values`` float values.
+
+    Raises
+    ------
+    TypeError
+        If ``value`` is not a number, a list or array of numbers, or a
+        distribution, or if it is or returns a masked array or has
+        units.
+
+    ValueError
+        If a value is not finite, if ``positive`` is `True` and a value
+        is not positive, or if an array or a distribution does not give
+        ``n_values`` values.
+    """
+    if _is_distribution(value):
+        values = validate_plain_array(_draw_samples(value, n_values, rng),
+                                      f'{name} values')
+        if values.shape != (n_values,) or not np.all(np.isfinite(values)):
+            word = 'value' if n_values == 1 else 'values'
+            msg = f'{name} must return {n_values} finite {word}'
+            raise ValueError(msg)
+    else:
+        value = _validate_param_values(value, name, n_values, noun=noun)
+        values = np.full(n_values, value)
+    if positive and np.any(values <= 0):
+        msg = f'{name} must be positive'
+        raise ValueError(msg)
+    return values
 
 
 def make_galaxy_sources(n_sources, *, shape=None, flux=None, density=None,
@@ -832,7 +1050,7 @@ def _validate_params(params, reserved, n_sources):
     return result
 
 
-def _validate_param_values(value, name, n_sources):
+def _validate_param_values(value, name, n_sources, *, noun='sources'):
     """
     Validate a number or an array of numbers in ``params``.
 
@@ -846,6 +1064,9 @@ def _validate_param_values(value, name, n_sources):
 
     n_sources : int
         The number of sources.
+
+    noun : str, optional
+        The plural noun for the sources in the error messages.
 
     Returns
     -------
@@ -881,7 +1102,7 @@ def _validate_param_values(value, name, n_sources):
     values = validate_plain_array(value, name)
     if values.shape != (n_sources,):
         msg = (f'{name} must be a 1D array with one value for each of the '
-               f'{n_sources} sources, but it has shape {values.shape}. For '
+               f'{n_sources} {noun}, but it has shape {values.shape}. For '
                'a uniform range, use Uniform(lower, upper).')
         raise ValueError(msg)
     if not np.all(np.isfinite(values)):
