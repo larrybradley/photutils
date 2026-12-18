@@ -396,3 +396,95 @@ def test_gaussian2d_source():
     yy, xx = np.mgrid[:41, :41]
     expected = model(xx, yy)
     assert_allclose(image, expected, atol=4e-3 * expected.max())
+
+
+def test_n_nodes_one_matches_midpoint():
+    """
+    Test that one Gauss-Legendre node per cell is the midpoint rule.
+    """
+    sources = QTable({'x': [20.3, 10.0], 'y': [19.8, 30.0],
+                      'flux': [100.0, 50.0]})
+    model = CircularGaussianPSF(fwhm=2.0)
+    image = make_image((41, 41), model, sources, oversample=3, n_nodes=1)
+    expected = make_image((41, 41), model, sources, oversample=3)
+    assert_allclose(image, expected, rtol=1e-12, atol=1e-14)
+
+    prf = CircularGaussianPRF(fwhm=2.0)
+    model = SersicSource(r_eff=2.0)
+    image = make_image((41, 41), model, sources, psf_model=prf,
+                       oversample=3, n_nodes=1)
+    expected = make_image((41, 41), model, sources, psf_model=prf,
+                          oversample=3)
+    assert_allclose(image, expected, rtol=1e-12, atol=1e-14)
+
+
+def test_n_nodes_gaussian():
+    """
+    Test the Gauss-Legendre integration of a point-sampled model against
+    its pixel-integrated version.
+    """
+    sources = QTable({'x': [20.3, 10.0], 'y': [19.7, 30.0],
+                      'flux': [100.0, 50.0]})
+    model = CircularGaussianPSF(fwhm=2.0)
+    expected = make_image((41, 41), CircularGaussianPRF(fwhm=2.0), sources)
+
+    image = make_image((41, 41), model, sources, n_nodes=4)
+    assert_allclose(image, expected, atol=1e-3 * expected.max())
+    assert_allclose(image.sum(), 150, rtol=1e-4)
+
+    # The nodes integrate the pixels more accurately than the pixel
+    # centers or the midpoint rule
+    for kwargs in ({'model_shape': 25}, {'oversample': 4}):
+        error = np.abs(make_image((41, 41), model, sources, **kwargs)
+                       - expected).max()
+        assert error > 10 * np.abs(image - expected).max()
+    image = make_image((41, 41), model, sources, oversample=4, n_nodes=2)
+    assert_allclose(image, expected, atol=1e-4 * expected.max())
+
+
+def test_n_nodes_psf():
+    """
+    Test the Gauss-Legendre integration of the cells that are convolved
+    with a PSF model.
+
+    The accuracy is set by the spacing of the convolution grid, so the
+    result is close to that of the cell centers.
+    """
+    sources = QTable({'x': [20.3], 'y': [19.7], 'flux': [500.0]})
+    model = SersicSource(r_eff=1.5, n=2)
+    prf = CircularGaussianPRF(fwhm=2.5)
+    expected = make_image((41, 41), model, sources, psf_model=prf,
+                          oversample=15)
+    default = make_image((41, 41), model, sources, psf_model=prf)
+    image = make_image((41, 41), model, sources, psf_model=prf, n_nodes=3)
+    assert_allclose(image.sum(), default.sum(), rtol=1e-3)
+    assert_allclose(image, expected, atol=5e-3 * expected.max())
+    assert_allclose(image, default, atol=5e-4 * expected.max())
+
+
+def test_n_nodes_units():
+    sources = QTable({'x': [20.3], 'y': [19.7], 'flux': [100.0] * u.Jy})
+    model = CircularGaussianPSF(fwhm=2.0)
+    image = make_image((41, 41), model, sources, n_nodes=2)
+    assert image.unit == u.Jy
+    sources['flux'] = sources['flux'].value
+    expected = make_image((41, 41), model, sources, n_nodes=2)
+    assert_allclose(image.value, expected)
+
+
+@pytest.mark.parametrize('model', [CircularGaussianPRF(), make_image_psf()])
+def test_pixel_integrated_n_nodes(model):
+    match = 'model is already integrated over the pixels, so n_nodes'
+    with pytest.raises(TypeError, match=match):
+        make_image((21, 21), model, QTable({'x': [10], 'y': [10]}),
+                   n_nodes=2)
+
+
+def test_n_nodes_inputs():
+    sources = QTable({'x': [10], 'y': [10]})
+    match = 'n_nodes must be an integer'
+    with pytest.raises(TypeError, match=match):
+        make_image((21, 21), SersicSource(), sources, n_nodes=2.5)
+    match = 'n_nodes must be a positive integer'
+    with pytest.raises(ValueError, match=match):
+        make_image((21, 21), SersicSource(), sources, n_nodes=0)

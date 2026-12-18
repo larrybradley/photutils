@@ -5,9 +5,11 @@ the pixels.
 
 A source is either integrated over the pixels, or convolved with a PSF
 model that already includes the integration over the pixels. Both use
-samples of the source on a grid that is finer than the pixels. The
-samples are replaced by accurate integrals near the source center, where
-the profile of a galaxy can have a sharp peak.
+samples of the source on a grid of cells that are smaller than the
+pixels. Each cell is sampled at its center or integrated with
+Gauss-Legendre nodes. The samples are replaced by accurate integrals
+near the source center, where the profile of a galaxy can have a sharp
+peak.
 """
 
 import astropy.units as u
@@ -115,7 +117,36 @@ def integrate_boxes(model, xedges, yedges, xypos):
     return np.add.reduceat(flux, x_starts, axis=1)
 
 
-def integrate_pixels(model, slices, xypos, oversample):
+def get_cell_nodes(oversample, n_nodes):
+    """
+    Return the Gauss-Legendre nodes and weights that integrate over the
+    cells of a pixel along one axis.
+
+    Parameters
+    ----------
+    oversample : int
+        The number of cells per pixel.
+
+    n_nodes : int
+        The number of nodes per cell.
+
+    Returns
+    -------
+    offsets : 1D `~numpy.ndarray`
+        The offsets of the nodes from the pixel center in pixels, in
+        increasing order.
+
+    weights : 1D `~numpy.ndarray`
+        The weights of the nodes, which sum to 1.
+    """
+    gl_nodes, gl_weights = np.polynomial.legendre.leggauss(n_nodes)
+    centers = (np.arange(oversample) + 0.5) / oversample - 0.5
+    offsets = (centers[:, None] + 0.5 * gl_nodes / oversample).ravel()
+    weights = np.tile(0.5 * gl_weights / oversample, oversample)
+    return offsets, weights
+
+
+def integrate_pixels(model, slices, xypos, oversample, *, n_nodes=None):
     """
     Integrate a source over the pixels.
 
@@ -131,7 +162,11 @@ def integrate_pixels(model, slices, xypos, oversample):
         The (x, y) position of the source.
 
     oversample : int
-        The number of samples along each axis of each pixel.
+        The number of cells along each axis of each pixel.
+
+    n_nodes : int or `None`, optional
+        The number of Gauss-Legendre nodes along each axis of each cell.
+        If `None`, each cell is sampled at its center.
 
     Returns
     -------
@@ -140,14 +175,23 @@ def integrate_pixels(model, slices, xypos, oversample):
     """
     ypix, xpix = (np.arange(slc.start, slc.stop, dtype=float)
                   for slc in slices)
-    offsets = (np.arange(oversample) + 0.5) / oversample - 0.5
     cutout = np.zeros((len(ypix), len(xpix)))
-    xsub = (xpix[:, None] + offsets).ravel()
-    for offset in offsets:
-        # One row of samples at a time limits the memory use
-        values = evaluate_model(model, xsub, (ypix + offset)[:, None])
-        cutout += values.reshape(*cutout.shape, oversample).sum(axis=2)
-    cutout /= oversample**2
+    if n_nodes is None:
+        offsets = (np.arange(oversample) + 0.5) / oversample - 0.5
+        xsub = (xpix[:, None] + offsets).ravel()
+        for offset in offsets:
+            # One row of samples at a time limits the memory use
+            values = evaluate_model(model, xsub, (ypix + offset)[:, None])
+            cutout += values.reshape(*cutout.shape, oversample).sum(axis=2)
+        cutout /= oversample**2
+    else:
+        offsets, weights = get_cell_nodes(oversample, n_nodes)
+        xsub = (xpix[:, None] + offsets).ravel()
+        for offset, weight in zip(offsets, weights, strict=True):
+            # One row of nodes at a time limits the memory use
+            values = evaluate_model(model, xsub, (ypix + offset)[:, None])
+            cutout += weight * (values.reshape(*cutout.shape, len(offsets))
+                                @ weights)
 
     # Replace the pixels near the source center
     xcore, ycore = (np.abs(pix - np.floor(pos + 0.5)) < CORE_HALF_WIDTH
@@ -160,7 +204,7 @@ def integrate_pixels(model, slices, xypos, oversample):
     return cutout
 
 
-def sample_source(model, xypos, cells, oversample):
+def sample_source(model, xypos, cells, oversample, *, n_nodes=None):
     """
     Return the flux of a source in the cells of a fine grid that is
     centered on the source.
@@ -180,14 +224,30 @@ def sample_source(model, xypos, cells, oversample):
     oversample : int
         The number of cells per pixel along each axis.
 
+    n_nodes : int or `None`, optional
+        The number of Gauss-Legendre nodes along each axis of each cell.
+        If `None`, each cell is sampled at its center.
+
     Returns
     -------
     flux : 2D `~numpy.ndarray`
         The flux of the source in each cell.
     """
     xcells, ycells = cells
-    flux = evaluate_model(model, xypos[0] + xcells / oversample,
-                          xypos[1] + ycells[:, None] / oversample)
+    if n_nodes is None:
+        flux = evaluate_model(model, xypos[0] + xcells / oversample,
+                              xypos[1] + ycells[:, None] / oversample)
+    else:
+        offsets, weights = get_cell_nodes(1, n_nodes)
+        xnodes = (xypos[0]
+                  + (xcells[:, None] + offsets) / oversample).ravel()
+        flux = np.zeros((len(ycells), len(xcells)))
+        for offset, weight in zip(offsets, weights, strict=True):
+            # One row of nodes at a time limits the memory use
+            ynodes = xypos[1] + (ycells[:, None] + offset) / oversample
+            values = evaluate_model(model, xnodes, ynodes)
+            flux += weight * (values.reshape(*flux.shape, n_nodes)
+                              @ weights)
     flux = flux / oversample**2
 
     # Replace the cells near the source center
@@ -231,9 +291,14 @@ class PSFConvolver:
 
     oversample : int
         The number of grid cells per pixel along each axis.
+
+    n_nodes : int or `None`, optional
+        The number of Gauss-Legendre nodes along each axis of each cell.
+        If `None`, each cell is sampled at its center.
     """
 
-    def __init__(self, psf_model, xy_names, psf_shape, shape, oversample):
+    def __init__(self, psf_model, xy_names, psf_shape, shape, oversample, *,
+                 n_nodes=None):
         self.psf_model = psf_model
         self.xy_names = xy_names
         # The (x, y) sizes
@@ -241,6 +306,7 @@ class PSFConvolver:
                                for size in psf_shape[::-1]]
         self.image_sizes = [int(size) for size in shape[::-1]]
         self.oversample = oversample
+        self.n_nodes = n_nodes
 
     def _get_axis_grids(self, pos, model_size, image_size, psf_half_size):
         """
@@ -344,7 +410,8 @@ class PSFConvolver:
                 or ypixels.start == ypixels.stop):
             return None, None
 
-        flux = sample_source(model, xypos, (xcells, ycells), self.oversample)
+        flux = sample_source(model, xypos, (xcells, ycells), self.oversample,
+                             n_nodes=self.n_nodes)
         for name, pos in zip(self.xy_names, xypos, strict=True):
             setattr(self.psf_model, name, pos)
         psf = evaluate_model(self.psf_model, xypos[0] + xoffsets,

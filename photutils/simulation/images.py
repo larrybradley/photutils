@@ -32,8 +32,8 @@ __all__ = [
 
 
 def make_image(shape, model, sources, *, psf_model=None, oversample=None,
-               model_shape=None, x_name=None, y_name=None, column_map=None,
-               progress_bar=False):
+               n_nodes=None, model_shape=None, x_name=None, y_name=None,
+               column_map=None, progress_bar=False):
     """
     Make a 2D image containing sources generated from a user-specified
     astropy 2D model.
@@ -53,9 +53,10 @@ def make_image(shape, model, sources, *, psf_model=None, oversample=None,
     models to render stars.
 
     Other models, such as the profile of a galaxy, can be integrated
-    over the pixels (see ``oversample``) or convolved with a PSF model
-    (see ``psf_model``). A `~photutils.simulation.SersicSource` is
-    always integrated over the pixels.
+    over the pixels (see ``oversample`` and ``n_nodes``) or convolved
+    with a PSF model (see ``psf_model``). A
+    `~photutils.simulation.SersicSource` is always integrated over the
+    pixels.
 
     Parameters
     ----------
@@ -124,10 +125,33 @@ def make_image(shape, model, sources, *, psf_model=None, oversample=None,
         ``oversample=5``. They decrease as the inverse square of
         ``oversample``. The computation time increases as its square. If
         `None`, 5 is used for a `~photutils.simulation.SersicSource` or
-        if ``psf_model`` is input. Otherwise, the model is evaluated
-        only at the center of each pixel. This keyword cannot be used if
-        ``model`` is already integrated over the pixels (e.g., an ePSF
-        or a model whose name ends in ``PRF``).
+        if ``psf_model`` is input, and 1 if only ``n_nodes`` is input.
+        Otherwise, the model is evaluated only at the center of each
+        pixel. This keyword cannot be used if ``model`` is already
+        integrated over the pixels (e.g., an ePSF or a model whose name
+        ends in ``PRF``).
+
+    n_nodes : int or `None`, optional
+        The number of Gauss-Legendre nodes along each axis that are used
+        to integrate ``model`` over each of the ``oversample`` x
+        ``oversample`` cells of a pixel. If `None`, each cell is sampled
+        at its center. Without ``psf_model``, the error decreases much
+        faster with ``n_nodes`` than with ``oversample``, and a value of
+        3 or 4 integrates most smooth models very accurately, e.g., a
+        Gaussian profile with a FWHM of 1 pixel or more. Use it for
+        a model that is evaluated at a point (e.g.,
+        `~photutils.psf.GaussianPSF` or
+        `~astropy.modeling.functional_models.Moffat2D`) to render its
+        flux in each pixel. With ``psf_model``, the accuracy is limited
+        by the spacing of the grid that is convolved with the PSF, which
+        is set by ``oversample``, so ``n_nodes`` has little effect. Note
+        that if ``oversample`` and ``psf_model`` are `None`,
+        ``n_nodes=1`` is not the same as `None` for a model other than
+        a `~photutils.simulation.SersicSource`, because the pixels are
+        then integrated, including the accurate integration near the
+        source center. The computation time increases as the square of
+        ``oversample * n_nodes``. This keyword cannot be used if
+        ``model`` is already integrated over the pixels.
 
     model_shape : 2-tuple of int, int, or `None`, optional
         The shape around the (x, y) center of each source that will be
@@ -188,11 +212,11 @@ def make_image(shape, model, sources, *, psf_model=None, oversample=None,
     TypeError
         If ``model`` is not an `astropy.modeling.Model` instance, if
         ``shape``, ``model_shape``, or a ``'model_shape'`` column value
-        is not an integer or a pair of integers, if ``oversample`` is
-        not an integer, if ``psf_model`` is not an
+        is not an integer or a pair of integers, if ``oversample`` or
+        ``n_nodes`` is not an integer, if ``psf_model`` is not an
         `astropy.modeling.Model` instance or is not integrated over the
-        pixels, if ``psf_model`` or ``oversample`` is input and
-        ``model`` is already integrated over the pixels, if
+        pixels, if ``psf_model``, ``oversample``, or ``n_nodes`` is
+        input and ``model`` is already integrated over the pixels, if
         ``progress_bar`` is not a bool, if ``sources`` is not an
         `~astropy.table.Table`, or if ``column_map`` is not a dictionary
         or other mapping.
@@ -206,7 +230,8 @@ def make_image(shape, model, sources, *, psf_model=None, oversample=None,
         attribute and no model shape is specified, if ``shape``,
         ``model_shape``, or a ``'model_shape'`` column value does not
         have one or two elements, if a ``shape`` or model shape value is
-        smaller than 1, if ``oversample`` is not positive, if the
+        smaller than 1, if ``oversample`` or ``n_nodes`` is not
+        positive, if the
         position and flux parameters or the bounding box of
         ``psf_model`` cannot be found, if ``x_name`` and ``y_name`` are
         the same, if the source positions have units, if a ``sources``
@@ -278,14 +303,15 @@ def make_image(shape, model, sources, *, psf_model=None, oversample=None,
         fig.tight_layout()
     """
     return _make_image(shape, model, sources, psf_model=psf_model,
-                       oversample=oversample, model_shape=model_shape,
+                       oversample=oversample, n_nodes=n_nodes,
+                       model_shape=model_shape,
                        x_name=x_name, y_name=y_name, column_map=column_map,
                        progress_bar=progress_bar)
 
 
 def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
-                model_shape=None, x_name=None, y_name=None, column_map=None,
-                progress_bar=False, local_bkg=None):
+                n_nodes=None, model_shape=None, x_name=None, y_name=None,
+                column_map=None, progress_bar=False, local_bkg=None):
     """
     Make a 2D image of model sources, optionally with a local background
     around each source.
@@ -302,8 +328,8 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
     shape, model, sources
         See `make_image`.
 
-    psf_model, oversample, model_shape, x_name, y_name, column_map, \
-            progress_bar
+    psf_model, oversample, n_nodes, model_shape, x_name, y_name, \
+            column_map, progress_bar
         See `make_image`.
 
     local_bkg : 1D array_like, `~astropy.units.Quantity`, or `None`, \
@@ -344,14 +370,19 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
     if not isinstance(sources, Table):
         msg = 'sources must be an astropy Table'
         raise TypeError(msg)
-    if oversample is not None:
-        oversample = validate_int(oversample, 'oversample')
+    for name, value in (('oversample', oversample), ('n_nodes', n_nodes)):
+        if value is None:
+            continue
+        validate_int(value, name)
         if psf_model is None and _is_pixel_integrated(model):
             msg = ('model is already integrated over the pixels, so '
-                   'oversample cannot be used')
+                   f'{name} cannot be used')
             raise TypeError(msg)
-    elif psf_model is not None or isinstance(model, SersicSource):
-        oversample = 5
+    if oversample is None:
+        if psf_model is not None or isinstance(model, SersicSource):
+            oversample = 5
+        elif n_nodes is not None:
+            oversample = 1
 
     x_name, y_name = _get_position_names(model, x_name, y_name)
     column_map = _make_column_map(model, sources.colnames, column_map,
@@ -383,7 +414,8 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
 
     convolver = None
     if psf_model is not None:
-        convolver = _make_psf_convolver(model, psf_model, shape, oversample)
+        convolver = _make_psf_convolver(model, psf_model, shape, oversample,
+                                        n_nodes=n_nodes)
     has_local_bkg = local_bkg is not None
     if has_local_bkg:
         # A masked local background is handled like a nonfinite one
@@ -456,6 +488,7 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
 
         slc_lg, subimg = _render_source(model, (x0, y0), mod_shape, shape,
                                         oversample=oversample,
+                                        n_nodes=n_nodes,
                                         convolver=convolver)
         if slc_lg is None:
             continue
@@ -948,7 +981,8 @@ def _is_pixel_integrated(model):
     return isinstance(model, classes) or type(model).__name__.endswith('PRF')
 
 
-def _make_psf_convolver(model, psf_model, shape, oversample):
+def _make_psf_convolver(model, psf_model, shape, oversample, *,
+                        n_nodes=None):
     """
     Make the object that renders sources convolved with a PSF model.
 
@@ -965,6 +999,10 @@ def _make_psf_convolver(model, psf_model, shape, oversample):
 
     oversample : int
         The number of samples along each axis of each pixel.
+
+    n_nodes : int or `None`, optional
+        The number of Gauss-Legendre nodes along each axis of each
+        sample cell, or `None` to sample each cell at its center.
 
     Returns
     -------
@@ -1015,11 +1053,11 @@ def _make_psf_convolver(model, psf_model, shape, oversample):
         psf_shape = _model_shape_from_bbox(psf_model, position=(0, 0))
 
     return PSFConvolver(psf_model, (x_name, y_name), psf_shape, shape,
-                        oversample)
+                        oversample, n_nodes=n_nodes)
 
 
 def _render_source(model, xypos, model_shape, shape, *, oversample=None,
-                   convolver=None):
+                   n_nodes=None, convolver=None):
     """
     Render one source.
 
@@ -1041,6 +1079,11 @@ def _render_source(model, xypos, model_shape, shape, *, oversample=None,
     oversample : int or `None`, optional
         The number of samples along each axis of each pixel. If `None`,
         the model is evaluated at the center of each pixel.
+
+    n_nodes : int or `None`, optional
+        The number of Gauss-Legendre nodes along each axis of each
+        sample cell, or `None` to sample each cell at its center. It is
+        used only if ``oversample`` is not `None`.
 
     convolver : `~photutils.simulation._render.PSFConvolver` or `None`, \
             optional
@@ -1065,7 +1108,8 @@ def _render_source(model, xypos, model_shape, shape, *, oversample=None,
     except NoOverlapError:
         return None, None
     if oversample is not None:
-        return slices, integrate_pixels(model, slices, xypos, oversample)
+        return slices, integrate_pixels(model, slices, xypos, oversample,
+                                        n_nodes=n_nodes)
     yy, xx = np.mgrid[slices]
     return slices, model(xx, yy)
 

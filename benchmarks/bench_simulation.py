@@ -4,9 +4,10 @@
 Benchmarks for the photutils.simulation subpackage.
 
 The benchmarks cover the scaling of ``make_image`` with the number of
-sources, the scaling of ``make_sources`` with the number of sources, the
-random-position generation with a minimum separation, the noise
-functions, the WCS factories, and the example-image functions.
+sources, with and without Gauss-Legendre pixel integration, the scaling
+of ``make_sources`` with the number of sources, the random-position
+generation with a minimum separation, the noise functions, the WCS
+factories, and the example-image functions.
 
 Run ``python benchmarks/bench_simulation.py --help`` to see the
 available options.
@@ -103,14 +104,18 @@ def bench_image(*, size=500, n_sources_list=(100, 400, 1600),
     print(f'\n== make_image ({size}x{size} image, '
           f'{MODEL_SHAPE[0]}x{MODEL_SHAPE[1]} model shape, '
           'per-call time) ==')
-    print(f'{"n_sources":>12}{"time":>12}{"per-source":>14}')
+    print(f'{"n_sources":>12}{"time":>12}{"per-source":>14}'
+          f'{"n_nodes=4":>14}')
     for n_sources in n_sources_list:
         params = make_source_params(shape, n_sources)
         bench = partial(run_image, shape, params, n_iter)
         t_call = time_best(bench, repeats=repeats) / n_iter
         t_src = t_call / len(params)
+        bench = partial(run_image, shape, params, n_iter, n_nodes=4)
+        t_nodes = time_best(bench, repeats=repeats) / n_iter
         print(f'{n_sources:>12}{f"{t_call * 1e3:.2f}ms":>12}'
-              f'{f"{t_src * 1e6:.1f}us":>14}')
+              f'{f"{t_src * 1e6:.1f}us":>14}'
+              f'{f"{t_nodes * 1e3:.2f}ms":>14}')
 
 
 def run_model_params(shape, n_sources, min_separation, n_iter):
