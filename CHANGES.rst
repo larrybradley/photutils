@@ -315,6 +315,17 @@ New Features
     ``photutils.psf.make_psf_model_image``, and the optional arguments
     of its functions are keyword-only. [#2634]
 
+  - ``make_image`` and ``make_random_image`` render the sources that
+    are evaluated at the pixel centers (e.g., stars) in batches of many
+    sources instead of one at a time. With an input ``model_shape``,
+    they are about 10 to 15 times faster for the circular and unrotated
+    Gaussian PSF and PRF models, and about 2 to 3 times faster for a
+    rotated ``GaussianPRF`` and for an ``ImagePSF``. If the source
+    sizes are set by the bounding box of the model, they are about 3
+    times faster. The ``make_model_image`` and ``make_residual_image``
+    methods of ``PSFPhotometry`` and ``IterativePSFPhotometry`` are
+    faster in the same way for data without units. [#2635]
+
   - ``make_model_image`` is replaced by ``make_image`` in
     ``photutils.simulation``. By default, it evaluates the model at the
     center of each pixel, so the model must give the flux in a pixel

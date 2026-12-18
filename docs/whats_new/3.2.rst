@@ -1404,6 +1404,17 @@ removed in version 4.0::
     tbl = find_peaks(data, threshold, border=10)
     segment_map.remove_border_labels(border=10)
 
+:func:`~photutils.simulation.make_image` renders the sources that are
+evaluated at the pixel centers, such as stars, in batches of many
+sources instead of one at a time. With an input ``model_shape``, an
+image of stars is made about 10 to 15 times faster for the circular and
+unrotated Gaussian PSF and PRF models, and about 2 to 3 times faster for
+a rotated `~photutils.psf.GaussianPRF` and for an
+`~photutils.psf.ImagePSF`. The ``make_model_image`` and
+``make_residual_image`` methods of `~photutils.psf.PSFPhotometry` and
+`~photutils.psf.IterativePSFPhotometry` use the same code, so they are
+also faster for data without units.
+
 
 Datasets Subpackage
 ^^^^^^^^^^^^^^^^^^^
