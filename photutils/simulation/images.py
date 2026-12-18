@@ -13,6 +13,7 @@ from astropy.nddata import NoOverlapError
 from astropy.table import Table
 from astropy.utils.exceptions import AstropyUserWarning
 
+from photutils.simulation._batch import BatchRenderer, get_batch_values
 from photutils.simulation._render import PSFConvolver, integrate_pixels
 from photutils.simulation.models import SersicSource
 from photutils.simulation.sources import (_get_flux_name, _get_position_names,
@@ -423,11 +424,38 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
         bkg_sum = np.zeros_like(image)
         n_bkg_sources = np.zeros(shape, dtype=np.int32)
 
-    if progress_bar:
+    def add_local_bkg(row, slices):
+        # A nonfinite local background is not added and is left out of
+        # the mean
+        if bkg_finite[row]:
+            try:
+                bkg_sum[slices] += local_bkg[row]
+            except u.UnitsError as exc:
+                msg = ('The local_bkg values must have the same flux units '
+                       'as the output image')
+                raise ValueError(msg) from exc
+            n_bkg_sources[slices] += 1
+
+    # Sources that are evaluated at the pixel centers are rendered in
+    # batches if the model and the table allow it
+    values = None
+    if convolver is None and oversample is None and unit is None:
+        values, valid = get_batch_values(model, sources, column_map)
+    if values is not None:
+        skipped_rows = _add_sources_in_batches(
+            image, model, values, valid, (x_name, y_name),
+            model_shape=model_shape,
+            bbox_moves=bbox_moves if model_shape is None else None,
+            add_local_bkg=add_local_bkg if has_local_bkg else None,
+            progress_bar=progress_bar)
+        sources = []
+
+    if progress_bar and values is None:
         desc = 'Add model sources'
         sources = add_progress_bar(sources, desc=desc)
 
-    skipped_rows = []
+    if values is None:
+        skipped_rows = []
     for i, source in enumerate(sources):
         params = {key: source[param] for key, param in column_map.items()}
 
@@ -462,17 +490,8 @@ def _make_image(shape, model, sources, *, psf_model=None, oversample=None,
         if unit is not None and not isinstance(subimg, u.Quantity):
             subimg <<= unit
         image[slc_lg] += subimg
-
-        # A nonfinite local background is not added and is left out of
-        # the mean
-        if has_local_bkg and bkg_finite[i]:
-            try:
-                bkg_sum[slc_lg] += local_bkg[i]
-            except u.UnitsError as exc:
-                msg = ('The local_bkg values must have the same flux units '
-                       'as the output image')
-                raise ValueError(msg) from exc
-            n_bkg_sources[slc_lg] += 1
+        if has_local_bkg:
+            add_local_bkg(i, slc_lg)
 
     if skipped_rows:
         rows = ', '.join(str(row) for row in skipped_rows[:10])
@@ -921,6 +940,89 @@ def make_galaxy_image(shape, psf_model, n_sources, *, rng=None):
     data = make_image(shape, SersicSource(), sources, psf_model=psf_model)
 
     return data, sources
+
+
+def _add_sources_in_batches(image, model, values, valid, xy_names, *,
+                            model_shape=None, bbox_moves=None,
+                            add_local_bkg=None, progress_bar=False):
+    """
+    Add sources that are evaluated at the pixel centers to an image, in
+    batches of many sources.
+
+    Parameters
+    ----------
+    image : 2D `~numpy.ndarray`
+        The image, which is changed.
+
+    model : `astropy.modeling.Model`
+        The source model, which is changed.
+
+    values : dict
+        A dictionary that maps the names of the model parameters that
+        are set by the table to float arrays with one value for each
+        source.
+
+    valid : 1D bool `~numpy.ndarray`
+        Whether each source has only finite values that are not masked.
+
+    xy_names : 2-tuple of str
+        The names of the (x, y) position parameters of ``model``.
+
+    model_shape : 1D or 2D int `~numpy.ndarray` or `None`, optional
+        The (ny, nx) shape of the region of every source, or of each
+        source if it is 2D. If `None`, the shape of each source is
+        calculated from the bounding box of the model.
+
+    bbox_moves : bool or `None`, optional
+        Whether the bounding box of the model moves with the source
+        position. It is used only if ``model_shape`` is `None`.
+
+    add_local_bkg : callable or `None`, optional
+        A function that is called with the row and the (y, x) image
+        slices of each source that overlaps the image.
+
+    progress_bar : bool, optional
+        Whether to display a progress bar.
+
+    Returns
+    -------
+    skipped_rows : list of int
+        The rows of the sources whose bounding boxes do not have a
+        positive size.
+    """
+    rows = np.flatnonzero(valid)
+    skipped_rows = []
+    if model_shape is None:
+        # The bounding box size generally depends on the model
+        # parameters, so it is calculated for each source
+        shapes = np.empty((len(rows), 2), dtype=int)
+        for index, row in enumerate(rows):
+            for name, param_values in values.items():
+                setattr(model, name, param_values[row])
+            position = None
+            if bbox_moves:
+                position = (values[xy_names[1]][row], values[xy_names[0]][row])
+            shapes[index] = _model_shape_from_bbox(model, position=position)
+        keep = np.min(shapes, axis=1, initial=1) >= 1
+        skipped_rows = rows[~keep].tolist()
+        rows = rows[keep]
+        shapes = shapes[keep]
+    elif np.ndim(model_shape) == 2:
+        shapes = model_shape[rows]
+    else:
+        shapes = np.tile(model_shape, (len(rows), 1))
+
+    bar = None
+    if progress_bar:
+        bar = add_progress_bar(total=len(valid), desc='Add model sources')
+    renderer = BatchRenderer(model, values, xy_names)
+    renderer.add_sources(image, rows, shapes, add_local_bkg=add_local_bkg,
+                         progress_bar=bar)
+    if bar is not None:
+        # Include the sources that were not rendered
+        bar.update(len(valid) - bar.n)
+        bar.close()
+    return skipped_rows
 
 
 def _is_pixel_integrated(model):
