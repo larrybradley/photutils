@@ -8,7 +8,10 @@ Introduction
 
 `photutils.simulation` provides tools for making simulated data. These
 tools make simulated astronomical images, source parameter tables,
-noise, and WCS objects. The simulations are simple and idealized. They
+noise, cosmic rays, and WCS objects, and they score the results of
+source detection methods against the simulated sources (see
+:ref:`simulation-completeness`). The simulations are simple and
+idealized. They
 are not a substitute for an instrument simulator that models a specific
 telescope and detector.
 
@@ -542,38 +545,40 @@ photometry tools, such as `~photutils.psf.PSFPhotometry`.
 
 **Correlated noise.** The noise in neighboring pixels is correlated in
 images that were resampled or combined, e.g., by drizzling. To make
-correlated noise, smooth Gaussian noise with a kernel. Smoothing lowers
-the noise level, so the kernel is divided by the square root of the sum
-of its squared values to keep the standard deviation of the pixels.
-Wrapping the image at its edges keeps the noise level the same
-everywhere::
+correlated noise, input a smoothing ``kernel`` to
+:func:`~photutils.simulation.make_gaussian_noise`. The noise is
+smoothed with the kernel and rescaled, so that the standard deviation
+of each pixel is still ``sigma``, including at the image edges::
 
     >>> from astropy.convolution import Gaussian2DKernel
-    >>> from scipy.ndimage import convolve
-    >>> kernel = Gaussian2DKernel(1.0).array
-    >>> kernel /= np.sqrt(np.sum(kernel**2))
+    >>> kernel = Gaussian2DKernel(1.0)
     >>> noise = make_gaussian_noise((512, 512), sigma=2, rng=0)
-    >>> correlated_noise = convolve(noise, kernel, mode='wrap')
+    >>> correlated_noise = make_gaussian_noise((512, 512), sigma=2,
+    ...                                        kernel=kernel, rng=0)
     >>> print(f'{np.std(noise):.1f}, {np.std(correlated_noise):.1f}')
     2.0, 2.0
 
 Both images have the same noise level in each pixel, but the sum of the
-correlated noise in an aperture varies much more, e.g., about three
-times as much for a radius of 5 pixels. Photometric errors that assume
-independent pixels are too small for such images.
+correlated noise over many pixels varies much more. Photometric errors
+that assume independent pixels are too small for such images.
+:func:`~photutils.simulation.noise_correlation_factor` gives the factor
+by which the standard deviation of the sum over a region much larger
+than the kernel exceeds that of independent noise::
+
+    >>> from photutils.simulation import noise_correlation_factor
+    >>> print(f'{noise_correlation_factor(kernel):.2f}')
+    3.54
 
 .. plot::
 
     import matplotlib.pyplot as plt
-    import numpy as np
     from astropy.convolution import Gaussian2DKernel
-    from scipy.ndimage import convolve
     from photutils.simulation import make_gaussian_noise
 
-    kernel = Gaussian2DKernel(1.0).array
-    kernel /= np.sqrt(np.sum(kernel**2))
+    kernel = Gaussian2DKernel(1.0)
     noise = make_gaussian_noise((512, 512), sigma=2, rng=0)
-    correlated_noise = convolve(noise, kernel, mode='wrap')
+    correlated_noise = make_gaussian_noise((512, 512), sigma=2,
+                                           kernel=kernel, rng=0)
 
     fig, (ax1, ax2) = plt.subplots(ncols=2, figsize=(9, 4.5),
                                    layout='constrained')
@@ -581,6 +586,45 @@ independent pixels are too small for such images.
         ax.imshow(image[:100, :100], vmin=-6, vmax=6, origin='lower')
     ax1.set_title('Independent pixels')
     ax2.set_title('Correlated pixels')
+
+
+.. _simulation-cosmic-rays:
+
+Cosmic Rays
+-----------
+
+:func:`~photutils.simulation.make_cosmic_ray_image` makes an image of
+cosmic ray tracks, each a straight line with a random position,
+direction, length, and flux, and spread around the track by a
+Gaussian. It also returns the mask of the pixels whose value is larger
+than ``mask_threshold``, which can be compared with the result of a
+cosmic ray rejection method::
+
+    >>> from photutils.simulation import make_cosmic_ray_image
+    >>> cosmic_rays, cr_mask = make_cosmic_ray_image((512, 512), 20,
+    ...                                              rng=0)
+    >>> print(cr_mask.sum())
+    1098
+
+The ``flux`` and ``length`` keywords take a number, an array, or a
+distribution, as for the parameters of
+:func:`~photutils.simulation.make_sources`. Add the image to the image
+of the sources before the noise, because the charge of a cosmic ray is
+also subject to Poisson noise.
+
+.. plot::
+
+    import matplotlib.pyplot as plt
+    from photutils.simulation import make_cosmic_ray_image
+
+    cosmic_rays, cr_mask = make_cosmic_ray_image((512, 512), 20, rng=0)
+
+    fig, (ax1, ax2) = plt.subplots(ncols=2, figsize=(9, 4.5),
+                                   layout='constrained')
+    ax1.imshow(cosmic_rays, vmax=50, origin='lower')
+    ax2.imshow(cr_mask, origin='lower')
+    ax1.set_title('Cosmic rays')
+    ax2.set_title('Mask')
 
 
 .. _simulation-artificial-stars:
@@ -962,6 +1006,34 @@ pixel can be very different from the flux in the pixel. For other models
 that are not integrated over the pixels, input ``oversample`` to
 integrate them.
 
+The ``n_nodes`` keyword integrates each of the ``oversample`` x
+``oversample`` cells of a pixel with ``n_nodes`` x ``n_nodes``
+Gauss-Legendre nodes, instead of sampling the model at the center of
+each cell. Without ``psf_model``, it is the most accurate way to render
+a smooth model that is evaluated at a point, such as
+`~photutils.psf.CircularGaussianPSF` or
+`~astropy.modeling.functional_models.Moffat2D`. If ``oversample`` is not
+input, each pixel is one cell. Here we compare a point-sampled Gaussian
+star with its exact pixel-integrated version, which is
+`~photutils.psf.CircularGaussianPRF`::
+
+    >>> from photutils.psf import CircularGaussianPSF
+    >>> star = QTable({'x': [20.3], 'y': [19.7], 'flux': [100.0]})
+    >>> exact = make_image((41, 41), CircularGaussianPRF(fwhm=2.0), star)
+    >>> centers = make_image((41, 41), CircularGaussianPSF(fwhm=2.0), star)
+    >>> nodes = make_image((41, 41), CircularGaussianPSF(fwhm=2.0), star,
+    ...                    n_nodes=4)
+    >>> print(f'{np.abs(centers - exact).max():.3f}')
+    1.838
+    >>> print(f'{np.abs(nodes - exact).max():.1e}')
+    1.6e-06
+
+The values at the pixel centers are wrong by up to about 1.8 (out of a
+peak of about 20), while 4 nodes are accurate to about 1e-6. With
+``psf_model``, the accuracy is set by the spacing of the cells that are
+convolved with the PSF, so use ``oversample`` instead, because
+``n_nodes`` has little effect.
+
 
 .. _simulation-combining:
 
@@ -999,7 +1071,11 @@ once, to the combined image::
 The two tables can be combined into one catalog of the input sources,
 e.g., to compare with the results of a detection or photometry method.
 Here a ``kind`` column records the type of each source, and the ``id``
-column is renumbered so that each ID is unique. The stars have no values
+column is renumbered so that each ID is unique. The ``kind`` keyword
+of :func:`~photutils.simulation.make_sources`,
+:func:`~photutils.simulation.make_pair_sources`, and
+:func:`~photutils.simulation.make_satellite_sources` also adds this
+column. The stars have no values
 for the galaxy shape columns, so those values are masked. The metadata
 of each table includes the time when it was made, so
 ``metadata_conflicts='silent'`` prevents a warning if the times differ::
@@ -1079,6 +1155,290 @@ pair of sources. If, e.g., stars may be close to each other but must be
 farther from the galaxies, draw the galaxies first. Then draw extra star
 positions and keep only those that are far enough from every galaxy
 (e.g., using `scipy.spatial.KDTree`).
+
+
+.. _simulation-pairs-satellites:
+
+Close Pairs and Sources Around Hosts
+------------------------------------
+
+Two functions make sources in the places where they are hardest to
+detect or measure.
+
+:func:`~photutils.simulation.make_pair_sources` makes close pairs of
+sources with given separations and flux ratios, e.g., to test how well
+blended sources are deblended. Each pair has two rows with the same
+``pair_id`` value. The pairs are far enough apart that they do not
+overlap each other::
+
+    >>> from photutils.simulation import (LogUniform, Uniform,
+    ...                                   make_pair_sources)
+    >>> pairs = make_pair_sources(20, shape=shape,
+    ...                           separation=Uniform(2, 6),
+    ...                           flux=LogUniform(200, 2000),
+    ...                           flux_ratio=Uniform(0.1, 1), kind='pair',
+    ...                           rng=1)
+    >>> print(len(pairs))
+    40
+    >>> print(pairs.colnames)
+    ['id', 'x', 'y', 'flux', 'pair_id', 'kind']
+
+:func:`~photutils.simulation.make_satellite_sources` places sources
+around host sources, e.g., faint stars on bright galaxies to test how
+well sources are detected on top of extended emission. The distance from
+each host is given in pixels or, as here, in units of the effective
+radius of the host. The positions are not limited to the image, so
+sources around a host near an edge can fall outside of it::
+
+    >>> from photutils.simulation import make_satellite_sources
+    >>> hosts = make_sources(5, shape=shape,
+    ...                      params={'flux': LogUniform(3e3, 1e4),
+    ...                              'r_eff': Uniform(8, 15)},
+    ...                      min_separation=100, border=60, kind='galaxy',
+    ...                      rng=2)
+    >>> on_hosts = make_satellite_sources(
+    ...     hosts, 10, radius=Uniform(0.5, 2.5), radius_unit='r_eff',
+    ...     params={'flux': LogUniform(100, 500)}, kind='star_on_galaxy',
+    ...     rng=3)
+    >>> print(on_hosts.colnames)
+    ['id', 'x', 'y', 'host_id', 'flux', 'kind']
+
+.. plot::
+
+    import matplotlib.pyplot as plt
+    from astropy.visualization import simple_norm
+    from photutils.psf import CircularGaussianPRF
+    from photutils.simulation import (LogUniform, SersicSource, Uniform,
+                                      make_gaussian_noise, make_image,
+                                      make_pair_sources,
+                                      make_satellite_sources,
+                                      make_sources)
+
+    shape = (512, 512)
+    psf_model = CircularGaussianPRF(fwhm=2.5)
+    pairs = make_pair_sources(20, shape=shape, separation=Uniform(2, 6),
+                              flux=LogUniform(200, 2000),
+                              flux_ratio=Uniform(0.1, 1), kind='pair',
+                              rng=1)
+    hosts = make_sources(5, shape=shape,
+                         params={'flux': LogUniform(3e3, 1e4),
+                                 'r_eff': Uniform(8, 15)},
+                         min_separation=100, border=60, kind='galaxy',
+                         rng=2)
+    on_hosts = make_satellite_sources(
+        hosts, 10, radius=Uniform(0.5, 2.5), radius_unit='r_eff',
+        params={'flux': LogUniform(100, 500)}, kind='star_on_galaxy',
+        rng=3)
+    data = (make_image(shape, psf_model, pairs)
+            + make_image(shape, psf_model, on_hosts)
+            + make_image(shape, SersicSource(), hosts, psf_model=psf_model)
+            + make_gaussian_noise(shape, mean=5, sigma=2, rng=4))
+
+    fig, ax = plt.subplots()
+    norm = simple_norm(data, 'sqrt', percent=99.5)
+    ax.imshow(data, norm=norm, origin='lower')
+    ax.set_title('Close pairs and stars on galaxies')
+
+
+.. _simulation-completeness:
+
+Measuring Detection Completeness
+--------------------------------
+
+The completeness of a source detection method is the fraction of the
+sources that it detects. Simulated images give it directly, because
+every source is known. This example measures the completeness of a
+simple detection method for a scene of stars, exponential galaxies, and
+close pairs of stars.
+
+First, make the source tables and render the image::
+
+    >>> from photutils.simulation import make_pair_sources
+    >>> shape = (512, 512)
+    >>> psf_model = CircularGaussianPRF(fwhm=2.0)
+    >>> rng = np.random.default_rng(1)
+    >>> stars = make_sources(200, shape=shape,
+    ...                      params={'flux': LogUniform(5, 300)},
+    ...                      min_separation=6, border=10, kind='star',
+    ...                      rng=rng)
+    >>> galaxies = make_sources(100, shape=shape,
+    ...                         params={'flux': LogUniform(10, 1000),
+    ...                                 'r_eff': LogUniform(0.7, 4),
+    ...                                 'ellip': Uniform(0, 0.6),
+    ...                                 'theta': Uniform(0, 180)},
+    ...                         min_separation=20, border=20,
+    ...                         kind='galaxy', rng=rng)
+    >>> pairs = make_pair_sources(40, shape=shape, separation=Uniform(2, 6),
+    ...                           flux=LogUniform(20, 200),
+    ...                           flux_ratio=Uniform(0.3, 1), border=10,
+    ...                           kind='pair', rng=rng)
+    >>> galaxy_model = SersicSource(n=1)
+    >>> data = (make_image(shape, psf_model, stars)
+    ...         + make_image(shape, psf_model, pairs)
+    ...         + make_image(shape, galaxy_model, galaxies,
+    ...                      psf_model=psf_model)
+    ...         + make_gaussian_noise(shape, sigma=1.0, rng=rng))
+    >>> error = np.ones(shape)
+
+Next, compute the optimal signal-to-noise ratio of each source with
+:func:`~photutils.simulation.optimal_snr`. It is the signal-to-noise
+ratio of the source alone measured with a matched filter, which is the
+best that any linear method can do if the noise in each pixel is
+independent. It does not depend on the detection method, so it is the
+quantity to measure completeness against. Each source is rendered as by
+:func:`~photutils.simulation.make_image`, so input the same keywords
+(here ``psf_model`` for the galaxies). Then stack the tables into one
+table of the input sources::
+
+    >>> from astropy.table import vstack
+    >>> from photutils.simulation import optimal_snr
+    >>> stars['snr'] = optimal_snr(psf_model, stars, error)
+    >>> pairs['snr'] = optimal_snr(psf_model, pairs, error)
+    >>> galaxies['snr'] = optimal_snr(galaxy_model, galaxies, error,
+    ...                               psf_model=psf_model)
+    >>> truth = vstack([stars, galaxies, pairs], metadata_conflicts='silent')
+
+The detection method smooths the image with a Gaussian kernel that
+matches the PSF and finds segments of at least 5 pixels above 3 times
+the noise of the smoothed image::
+
+    >>> from astropy.convolution import Gaussian2DKernel, convolve
+    >>> from photutils.segmentation import detect_sources
+    >>> kernel = Gaussian2DKernel(2.0 / 2.3548)
+    >>> kernel.normalize()
+    >>> smoothed_noise = np.sqrt(np.sum(kernel.array**2))
+    >>> def detect(image):
+    ...     smoothed = convolve(image, kernel)
+    ...     return detect_sources(smoothed, threshold=3 * smoothed_noise,
+    ...                           n_pixels=5)
+    >>> segm = detect(data)
+
+:func:`~photutils.simulation.match_segments` reads the segment label at
+the position of each input source and credits each segment to only one
+source, the brightest one that it covers. A source that lies in a
+segment that is credited to another source is marked as blended. Only
+the credited source counts as detected, so a blended source counts as
+missed::
+
+    >>> from photutils.simulation import match_segments
+    >>> result = match_segments(segm, truth)
+    >>> for kind in ('star', 'galaxy', 'pair'):
+    ...     sel = result['kind'] == kind
+    ...     print(f'{kind}: {sel.sum()} sources, '
+    ...           f'{result["detected"][sel].sum()} detected, '
+    ...           f'{result["blended"][sel].sum()} blended')
+    star: 200 sources, 141 detected, 16 blended
+    galaxy: 100 sources, 77 detected, 5 blended
+    pair: 80 sources, 41 detected, 38 blended
+
+For a list of detected positions instead, e.g., from a star finder,
+use :func:`~photutils.simulation.match_sources`. Then
+:func:`~photutils.simulation.completeness` gives the fraction of the
+sources that were detected in bins of the optimal signal-to-noise ratio,
+with Wilson score intervals, which are reliable even for small bins::
+
+    >>> from photutils.simulation import completeness
+    >>> sel = result['kind'] == 'star'
+    >>> tbl = completeness(result['detected'][sel], result['snr'][sel],
+    ...                    [2, 4, 6, 8, 12, 20, 50, 1000])
+    >>> for col in ('completeness', 'lower', 'upper'):
+    ...     tbl[col].info.format = '.2f'  # optional format
+    >>> print(tbl)
+    bin_min bin_max n_sources n_detected completeness lower upper
+    ------- ------- --------- ---------- ------------ ----- -----
+        2.0     4.0        34          5         0.15  0.10  0.22
+        4.0     6.0        13          6         0.46  0.33  0.60
+        6.0     8.0         8          7         0.88  0.72  0.95
+        8.0    12.0        26         22         0.85  0.76  0.90
+       12.0    20.0        29         27         0.93  0.87  0.97
+       20.0    50.0        42         39         0.93  0.88  0.96
+       50.0  1000.0        37         35         0.95  0.90  0.97
+
+Finally, :func:`~photutils.simulation.false_detection_rate` runs the
+same detection method on images that contain only noise with the same
+standard deviation, where every detection is false::
+
+    >>> from photutils.simulation import false_detection_rate
+    >>> fdr = false_detection_rate(detect, shape, n_trials=5, sigma=1.0,
+    ...                            rng=5)
+    >>> print(fdr['n_detections'].tolist())
+    [3, 5, 5, 4, 6]
+
+The completeness curves show that close pairs are detected much less
+often than single stars with the same signal-to-noise ratio, because a
+pair that is not deblended is detected as one source. The completeness
+stays below 1 even at a high signal-to-noise ratio, because some sources
+fall in the segment of a brighter neighbor from another population:
+
+.. plot::
+
+    import matplotlib.pyplot as plt
+    import numpy as np
+    from astropy.convolution import Gaussian2DKernel, convolve
+    from astropy.table import vstack
+    from photutils.psf import CircularGaussianPRF
+    from photutils.segmentation import detect_sources
+    from photutils.simulation import (LogUniform, SersicSource, Uniform,
+                                      completeness, make_gaussian_noise,
+                                      make_image, make_pair_sources,
+                                      make_sources, match_segments,
+                                      optimal_snr)
+
+    shape = (512, 512)
+    psf_model = CircularGaussianPRF(fwhm=2.0)
+    rng = np.random.default_rng(1)
+    stars = make_sources(200, shape=shape,
+                         params={'flux': LogUniform(5, 300)},
+                         min_separation=6, border=10, kind='star', rng=rng)
+    galaxies = make_sources(100, shape=shape,
+                            params={'flux': LogUniform(10, 1000),
+                                    'r_eff': LogUniform(0.7, 4),
+                                    'ellip': Uniform(0, 0.6),
+                                    'theta': Uniform(0, 180)},
+                            min_separation=20, border=20, kind='galaxy',
+                            rng=rng)
+    pairs = make_pair_sources(40, shape=shape, separation=Uniform(2, 6),
+                              flux=LogUniform(20, 200),
+                              flux_ratio=Uniform(0.3, 1), border=10,
+                              kind='pair', rng=rng)
+    galaxy_model = SersicSource(n=1)
+    data = (make_image(shape, psf_model, stars)
+            + make_image(shape, psf_model, pairs)
+            + make_image(shape, galaxy_model, galaxies, psf_model=psf_model)
+            + make_gaussian_noise(shape, sigma=1.0, rng=rng))
+    error = np.ones(shape)
+
+    stars['snr'] = optimal_snr(psf_model, stars, error)
+    pairs['snr'] = optimal_snr(psf_model, pairs, error)
+    galaxies['snr'] = optimal_snr(galaxy_model, galaxies, error,
+                                  psf_model=psf_model)
+    truth = vstack([stars, galaxies, pairs], metadata_conflicts='silent')
+
+    kernel = Gaussian2DKernel(2.0 / 2.3548)
+    kernel.normalize()
+    smoothed = convolve(data, kernel)
+    segm = detect_sources(smoothed,
+                          threshold=3 * np.sqrt(np.sum(kernel.array**2)),
+                          n_pixels=5)
+    result = match_segments(segm, truth)
+
+    bins = [2, 4, 6, 8, 12, 20, 50, 1000]
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    for kind, marker in (('star', 'o'), ('galaxy', 's'), ('pair', '^')):
+        sel = result['kind'] == kind
+        tbl = completeness(result['detected'][sel], result['snr'][sel],
+                           bins)
+        tbl = tbl[tbl['n_sources'] > 0]  # skip empty bins
+        center = np.sqrt(tbl['bin_min'] * tbl['bin_max'])
+        yerr = np.clip([tbl['completeness'] - tbl['lower'],
+                        tbl['upper'] - tbl['completeness']], 0, None)
+        ax.errorbar(center, tbl['completeness'], yerr=yerr, marker=marker,
+                    capsize=3, label=kind)
+    ax.set_xscale('log')
+    ax.set_xlabel('Optimal signal-to-noise ratio')
+    ax.set_ylabel('Completeness')
+    ax.set_ylim(-0.05, 1.05)
+    ax.legend()
 
 
 Simulating a WCS
