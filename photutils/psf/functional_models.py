@@ -194,6 +194,60 @@ def _pixel_lattice(dx, dy):
     return (*edges, *indices)
 
 
+def _stacked_pixel_edges(dx, dy):
+    """
+    Find the pixel edges of a stack of pixel grids that are input as
+    separate x and y axes.
+
+    Parameters
+    ----------
+    dx, dy : float or `~numpy.ndarray`
+        The x and y pixel centers. For a stack of grids, ``dx`` has a
+        shape of ``(..., 1, nx)`` and ``dy`` has a shape of ``(..., ny,
+        1)``, with the same leading dimensions.
+
+    Returns
+    -------
+    result : tuple or `None`
+        The x and y positions of the pixel edges, with shapes of
+        ``(..., 1, nx + 1)`` and ``(..., ny + 1, 1)``. `None` is
+        returned if the inputs are not a stack of grids, if the pixels
+        of a grid do not have a spacing of one pixel, or if the grids
+        are too small for the shared corners to save evaluations.
+    """
+    shape_x = np.shape(dx)
+    shape_y = np.shape(dy)
+    if (len(shape_x) < 3 or len(shape_x) != len(shape_y)
+            or shape_x[:-2] != shape_y[:-2] or shape_x[-2] != 1
+            or shape_y[-1] != 1):
+        return None
+    nx = shape_x[-1]
+    ny = shape_y[-2]
+    if (nx + 1) * (ny + 1) > 2 * nx * ny:
+        return None
+
+    edges = []
+    for offset, axis, n_pixels in ((dx, -1, nx), (dy, -2, ny)):
+        if not np.all(np.isfinite(offset)):
+            return None
+        lowest = np.take(offset, [0], axis=axis)
+        steps = offset - lowest
+        index = np.arange(n_pixels)
+        if axis == -2:
+            index = index[:, np.newaxis]
+        # The offsets are differences from the source positions, so
+        # they are on the lattice only to within their rounding
+        tolerance = 8.0 * np.spacing(np.maximum(np.abs(offset).max(), 1.0))
+        if not np.all(np.abs(steps - index) <= tolerance):
+            return None
+        edge_index = np.arange(n_pixels + 1.0)
+        if axis == -2:
+            edge_index = edge_index[:, np.newaxis]
+        edges.append(lowest - 0.5 + edge_index)
+
+    return tuple(edges)
+
+
 def _gaussian_pixel_fraction(dx, dy, x_std, y_std, rho, sqrt_one_minus_rho2):
     """
     Calculate the fraction of the flux of a 2D Gaussian that falls in a
@@ -244,6 +298,17 @@ def _gaussian_pixel_fraction(dx, dy, x_std, y_std, rho, sqrt_one_minus_rho2):
                     - corners[y_index + 1, x_index + 1]
                     - corners[y_index, x_index])
         fraction = fraction.reshape(np.shape(x_lo))
+    elif (not single_gaussian
+          and all(np.shape(value)[-2:] == (1, 1)
+                  for value in (x_std, y_std, rho))
+          and (edges := _stacked_pixel_edges(dx, dy)) is not None):
+        # A stack of pixel grids, each with its own Gaussian. The
+        # corners of each grid are evaluated once, as for one grid.
+        x_edges, y_edges = edges
+        corners = _bivariate_normal_corner_term(x_edges / x_std,
+                                                y_edges / y_std, *args)
+        fraction = (corners[..., 1:, :-1] + corners[..., :-1, 1:]
+                    - corners[..., 1:, 1:] - corners[..., :-1, :-1])
     else:
         fraction = (_bivariate_normal_corner_term(x_lo, y_hi, *args)
                     + _bivariate_normal_corner_term(x_hi, y_lo, *args)
