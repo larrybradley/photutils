@@ -94,15 +94,15 @@ def test_fit_upper_harmonics():
     sample = EllipseSample(data, 40)
     iso = _EllipseFitter(sample).fit(maxiters=400)
 
-    assert_allclose(iso.a3, 7.160e-7, atol=1.0e-8)
-    assert_allclose(iso.b3, -1.685e-6, atol=1.0e-8)
-    assert_allclose(iso.a4, 4.364e-6, atol=1.0e-8)
-    assert_allclose(iso.b4, -4.731e-5, atol=1.0e-7)
+    assert_allclose(iso.a3, 5.992e-7, atol=1.0e-8)
+    assert_allclose(iso.b3, -1.471e-6, atol=1.0e-8)
+    assert_allclose(iso.a4, 3.777e-6, atol=1.0e-8)
+    assert_allclose(iso.b4, -4.101e-5, atol=1.0e-7)
 
-    assert_allclose(iso.a3_err, 1.063e-5, atol=1.0e-7)
-    assert_allclose(iso.b3_err, 1.048e-5, atol=1.0e-7)
-    assert_allclose(iso.a4_err, 9.622e-6, atol=1.0e-7)
-    assert_allclose(iso.b4_err, 9.922e-6, atol=1.0e-7)
+    assert_allclose(iso.a3_err, 9.210e-6, atol=1.0e-7)
+    assert_allclose(iso.b3_err, 9.088e-6, atol=1.0e-7)
+    assert_allclose(iso.a4_err, 8.340e-6, atol=1.0e-7)
+    assert_allclose(iso.b4_err, 8.600e-6, atol=1.0e-7)
 
 
 def test_upper_harmonics_sign():

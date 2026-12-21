@@ -16,6 +16,17 @@ smaller improvements and bug fixes, which are described in the full
    :depth: 2
 
 
+Central-Difference Isophote Gradients
+=====================================
+
+The local radial gradient of an isophote is now measured with a
+central difference between ellipses 10% inside and outside of it,
+instead of the forward difference of the STSDAS ``ellipse`` task. The
+central difference is closer to the derivative of the profile and has
+about half the noise, so the fits of noisy images extend to larger
+semimajor axis lengths.
+
+
 Dependency Version Updates
 ==========================
 

@@ -50,19 +50,19 @@ intensity, so the intensity of a fitted isophote has about 1.9 times
 the scatter of the intensity along a fixed ellipse. Its ratios are
 1.8 to 1.9 with the default model.
 
-Gradient. The local radial gradient is the difference between the
-mean intensities along the ellipse and along one with a 10% larger
-semimajor axis length. For a profile that flattens outward, it is
-shallower than the derivative at the ellipse. The ratio of the two is
-printed below each table. The geometry errors are inversely
-proportional to the gradient, so they are too large by that ratio,
-which lowers their ratios. The default model keeps this within 5%.
-Use ``--r-eff 20 --amplitude 100 --sma 10 20 40`` to see a gradient
-that is 15% too shallow at the largest ellipse, where the geometry
-ratios are 0.86 to 0.89. Below a semimajor axis length of about 20
-pixels, the two ellipses are less than two pixels apart and their
-``'bilinear'`` samples share pixels, which the gradient error also
-takes into account (``--which fixed --sma 10 15 20``).
+Gradient. The local radial gradient is the central difference of
+the mean intensities along two ellipses with 10% larger and 10%
+smaller semimajor axis lengths. For a profile that flattens outward,
+it is slightly steeper than the derivative at the ellipse. The ratio
+of the two is printed below each table. The geometry errors are
+inversely proportional to the gradient, so they are too small by that
+ratio, which raises their ratios. The default model keeps this within
+1%. With ``--r-eff 20 --amplitude 100 --sma 10 20 40``, the gradient
+is 2% too steep at the largest ellipse, where the ``'bilinear'``
+geometry ratios are 1.02 to 1.06. Below a semimajor axis length of
+about 10 pixels, the two ellipses are less than two pixels apart and
+their ``'bilinear'`` samples share pixels, which the gradient error
+also takes into account (``--which fixed --sma 3 5 10``).
 
 Pixel sampling. Where the model changes across a pixel by an amount
 comparable to the noise or larger, the ``'nearest_neighbor'``,
@@ -84,18 +84,19 @@ the fitted values scatter less than a linear response would give.
 With ``--amplitude 4``, the ``'bilinear'`` geometry ratios fall from
 about 1.0 to between 0.8 and 0.9. The ``'nearest_neighbor'`` fits,
 whose samples change in steps as the ellipse moves, sometimes stop at
-the maximum number of iterations and have geometry ratios of 0.85 to
-0.95 with the default model. With ``--sma 10 15 20``, so do most of
-the ``'nearest_neighbor'`` fits at the smallest ellipse and about a
-quarter of the ``'mean'`` and ``'median'`` fits at a semimajor axis
-length of 20 pixels, whose geometry ratios fall to 0.8 to 0.95.
+the maximum number of iterations and have geometry ratios of 0.9 to
+0.96 with the default model. With ``--sma 10 15 20``, so do most of
+the ``'nearest_neighbor'`` fits and about a quarter of the ``'mean'``
+and ``'median'`` fits at a semimajor axis length of 20 pixels, whose
+geometry ratios fall to 0.85 to 1.0.
 
-Small ellipses. The ``'nearest_neighbor'`` gradient of an ellipse
-with a semimajor axis length of 10 pixels comes from few pixels, and
-its relative error is about 40%. The harmonic amplitudes are divided
+Small ellipses. The gradient of an ellipse with a semimajor axis
+length of a few pixels comes from few pixels. Its relative error is
+about 45% for the ``'nearest_neighbor'`` mode at 5 pixels and for the
+``'bilinear'`` mode at 3 pixels. The harmonic amplitudes are divided
 by the gradient, which then scatters too far from linear for the
-error formulas, and their ratios are 0.86 to 0.93
-(``--which fixed --sma 10 15 20``).
+error formulas, and their ratios fall to 0.2 to 0.6
+(``--which fixed --sma 3 5 10``).
 
 The model has no third or fourth harmonic deviations, so only the
 harmonic fit term of their amplitude errors is checked, and not the
@@ -107,7 +108,7 @@ scene from the pixel sampling (measured on the noiseless image,
 except in the ``'median'`` mode), the geometry of a fitted isophote,
 and the gradient. It does not include the fits that stop at the
 maximum number of iterations, the faint isophotes, or the small
-``'nearest_neighbor'`` ellipses.
+ellipses.
 
 Run ``python benchmarks/mc_isophote_err.py --help`` to see the
 available options.
@@ -167,19 +168,19 @@ GUIDE = (
      'isophote scatters 1.8 to 1.9 times its reported error. Its expected '
      'ratio adds the Monte Carlo ellipticity scatter times the change of '
      'the mean intensity with the ellipticity. The geometry errors are '
-     'inversely proportional to the measured gradient, which is '
-     'shallower than the model derivative (the gradient ratio printed '
-     'below each table), so their expected ratios are lowered by that '
+     'inversely proportional to the measured gradient, which differs '
+     'slightly from the model derivative (the gradient ratio printed '
+     'below each table), so their expected ratios are scaled by that '
      'ratio.'),
     ('Three effects are not included in the expected ratios. Some fits '
      'stop at the maximum number of iterations (the count is printed '
      'below each table), and their geometry ratios are 0.8 to 0.95. The '
      'geometry of a faint isophote responds nonlinearly to the noise '
-     '(--amplitude 4). The nearest_neighbor gradient of a small ellipse '
-     'comes from few pixels, and at sma 10 its relative error is about '
-     '40%, too large for the linear error formulas of the harmonic '
-     'amplitudes, which are divided by it. Their ratios are then 0.86 to '
-     '0.93 (--sma 10 15 20).'),
+     '(--amplitude 4). The gradient of a small ellipse comes from few '
+     'pixels, and at sma 3 to 5 its relative error is about 45%, too '
+     'large for the linear error formulas of the harmonic amplitudes, '
+     'which are divided by it. Their ratios are then 0.2 to 0.6 '
+     '(--which fixed --sma 3 5 10).'),
 )
 
 SAMPLE_QUANTITIES = (('intensity', 'intensity'),

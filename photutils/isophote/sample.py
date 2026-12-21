@@ -595,6 +595,7 @@ class EllipseSample:
         # gradient. They are used to compute the errors of an isophote.
         self._pixel_integrator = None
         self._gradient_sample = None
+        self._inner_gradient_sample = None
         self.intensity = None
         self.gradient = None
         self.gradient_err = None
@@ -901,10 +902,12 @@ class EllipseSample:
         are those cached from the last extraction, if any, which may
         not match the current ``geometry`` attribute.
 
-        The local radial gradient is measured from a second sample on
-        an ellipse with a 10% larger semimajor axis length (or 20%
-        larger if the first estimate is not meaningful), as in the
-        STSDAS ``ellipse`` task, regardless of the ``step`` value.
+        The local radial gradient is the difference between the mean
+        intensities of two samples on ellipses with 10% larger and 10%
+        smaller semimajor axis lengths (or 20% if the first estimate
+        is not meaningful), regardless of the ``step`` value. If the
+        inner sample has no valid points, this sample is used instead.
+        The STSDAS ``ellipse`` task uses this sample and the outer one.
 
         A meaningful gradient is negative and is either steeper than
         one third of a reference gradient or measured with a relative
@@ -1071,12 +1074,15 @@ class EllipseSample:
             integration_mode=self.integration_mode)
 
     def _get_gradient(self, radius):
-        # The gradient sample is at a relative distance ``radius`` from
-        # this ellipse.
-        gradient_sma = (1.0 + radius) * self.geometry.sma
-
-        gradient_sample = self._make_sample(sma=gradient_sma)
+        # The gradient is the central difference of the mean intensities
+        # of two gradient samples at a relative distance ``radius``
+        # outside and inside of this ellipse. If the inner sample has no
+        # valid points, the forward difference from this ellipse is used.
+        sma = self.geometry.sma
+        gradient_sample = self._make_sample(sma=(1.0 + radius) * sma)
+        inner_sample = self._make_sample(sma=(1.0 - radius) * sma)
         self._gradient_sample = gradient_sample
+        self._inner_gradient_sample = inner_sample
 
         sg = gradient_sample.extract()
 
@@ -1089,16 +1095,18 @@ class EllipseSample:
         if len(sg[2]) == 0:
             return np.nan, np.nan
 
-        mean_g = np.mean(sg[2])
-        gradient = (mean_g - self.intensity) / self.geometry.sma / radius
+        si = inner_sample.extract()
+        inner_sma = inner_sample.geometry.sma
+        if len(si[2]) == 0:
+            self._inner_gradient_sample = None
+            si = self.extract()
+            inner_sma = sma
+        delta_sma = gradient_sample.geometry.sma - inner_sma
 
-        s = self.extract()
-        sigma = _sample_std(s[2])
-        sigma_g = _sample_std(sg[2])
-
-        gradient_err = (np.sqrt(sigma**2 / len(s[2])
-                                + sigma_g**2 / len(sg[2]))
-                        / self.geometry.sma / radius)
+        gradient = (np.mean(sg[2]) - np.mean(si[2])) / delta_sma
+        gradient_err = (np.sqrt(_sample_std(si[2])**2 / len(si[2])
+                                + _sample_std(sg[2])**2 / len(sg[2]))
+                        / delta_sma)
 
         return gradient, gradient_err
 

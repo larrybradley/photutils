@@ -137,7 +137,7 @@ FIT_IMAGE_RENAMES = {'sma0': 'sma_start', 'minsma': 'min_sma',
 # default simulated galaxy, so that a shim that dropped an old keyword
 # would fail
 FIT_IMAGE_CHANGED = {'sma_start': 20.0, 'min_sma': 5.0, 'max_sma': 60.0,
-                     'convergence': 0.1, 'miniters': 5, 'maxiters': 5,
+                     'convergence': 0.01, 'miniters': 5, 'maxiters': 5,
                      'min_valid_fraction': 0.5,
                      'max_gradient_rel_err': 0.001,
                      'integration_mode': 'mean', 'linear_growth': True,
@@ -156,7 +156,7 @@ FIT_ISOPHOTE_RENAMES = {'conver': 'convergence', 'minit': 'miniters',
 
 # The values of the new fit_isophote keywords that change the fit of an
 # isophote of the default simulated galaxy
-FIT_ISOPHOTE_CHANGED = {'convergence': 1.0e-4, 'miniters': 5, 'maxiters': 5,
+FIT_ISOPHOTE_CHANGED = {'convergence': 1.0e-5, 'miniters': 5, 'maxiters': 5,
                         'min_valid_fraction': 0.5,
                         'integration_mode': 'mean', 'linear_growth': True,
                         'max_iterative_sma': 20.0}

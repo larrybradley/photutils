@@ -547,11 +547,11 @@ ratios are not one in these cases:
 
 - `intensity_err` does not include the uncertainty of the fitted
   geometry, so the intensity ratio of a fitted isophote is 1.8 to 1.9
-- the local gradient is a difference over a 10% larger ellipse, which
-  is shallower than the derivative for a profile that flattens
-  outward, and the geometry errors are too large by the same factor,
-  which is printed below each table (the second example below shows a
-  15% effect)
+- the local gradient is a central difference between ellipses 10%
+  outside and inside, which is slightly steeper than the derivative
+  for a profile that flattens outward, and the geometry errors are
+  too small by the same factor, which is printed below each table
+  (the second example below shows a 2% effect)
 - where the model changes across a pixel by more than the noise, the
   rms of the `'nearest_neighbor'`, `'mean'`, and `'median'` samples
   includes the scatter from where the pixels fall along the path, and
@@ -560,17 +560,17 @@ ratios are not one in these cases:
 - where the errors move the ellipse by a large fraction of a pixel,
   the fitted geometry scatters less than a linear response to the
   noise would give (`--amplitude 4` gives ratios of 0.8 to 0.9)
-- the `'nearest_neighbor'` gradient of a small ellipse comes from
-  few pixels, and at a semimajor axis length of 10 pixels its relative
-  error is about 40%. The harmonic amplitudes are divided by the
-  gradient, which then scatters too far from linear for the error
-  formulas, and their ratios are 0.86 to 0.93 (`--sma 10 15 20`)
+- the gradient of a small ellipse comes from few pixels, and at a
+  semimajor axis length of 3 to 5 pixels its relative error is about
+  45%. The harmonic amplitudes are divided by the gradient, which then
+  scatters too far from linear for the error formulas, and their
+  ratios are 0.2 to 0.6 (`--which fixed --sma 3 5 10`)
 
 The output starts with a short guide to these effects, and each table
 has an `expected` column, the ratio predicted for the simulated scene
 from all of them except the nonlinear response of faint isophotes,
 the fits that stop at the maximum number of iterations, and the small
-`'nearest_neighbor'` ellipses. The pixel sampling term is measured on
+ellipses. The pixel sampling term is measured on
 the noiseless image, except in the `'median'` mode, which is not
 linear in the pixel values.
 

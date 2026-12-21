@@ -564,9 +564,9 @@ class TestGradient:
 
     @pytest.mark.parametrize(('profile', 'modulation', 'expected'),
                              [('rising', 0.0, None),
-                              ('shallow', 0.0, -1.478),
+                              ('shallow', 0.0, -1.516),
                               ('shallow', 1.0, None),
-                              ('similar', 1.0, -10.93)])
+                              ('similar', 1.0, -12.39)])
     def test_meaningful(self, profile, modulation, expected):
         """
         Test which measured gradients are meaningful with respect to the
@@ -594,7 +594,7 @@ class TestGradient:
                                ellipticity=0.0)
         sample.update()
         reference = sample.gradient
-        assert_allclose(reference, -12.27, atol=0.01)
+        assert_allclose(reference, -13.63, atol=0.01)
 
         sample.geometry.x_center = 220.0
         sample._values = None
@@ -612,6 +612,55 @@ class TestGradient:
                 assert sample.gradient_rel_err > 0.2
             else:
                 assert sample.gradient_rel_err < 0.2
+
+    def test_central_difference(self):
+        """
+        Test that the gradient is the central difference of the mean
+        intensities 10% outside and inside of the ellipse.
+        """
+        yy, xx = np.mgrid[0:101, 0:101]
+        data = 1000.0 * np.exp(-np.hypot(xx - 50, yy - 50) / 10.0)
+        means = {}
+        for sma in (27.0, 30.0, 33.0):
+            sample = EllipseSample(data, sma, x_center=50.0, y_center=50.0,
+                                   ellipticity=0.0)
+            means[sma] = np.mean(sample.extract()[2])
+        sample = EllipseSample(data, 30.0, x_center=50.0, y_center=50.0,
+                               ellipticity=0.0)
+        sample.update()
+        assert_allclose(sample.gradient, (means[33.0] - means[27.0]) / 6.0)
+
+        # The exact derivative is -100 exp(-3). The error of the central
+        # difference is about 1.5%, and that of the forward difference
+        # is about 14%.
+        assert_allclose(sample.gradient, -100.0 * np.exp(-3.0), rtol=0.02)
+
+    def test_inner_sample_without_valid_points(self):
+        """
+        Test that the gradient is the forward difference from the
+        ellipse if the inner gradient sample has no valid points.
+
+        Each bilinear sample includes a pixel closer to the center than
+        itself, so the masked disk leaves no valid inner samples.
+        """
+        yy, xx = np.mgrid[0:101, 0:101]
+        radius = np.hypot(xx - 50, yy - 50)
+        data = np.ma.masked_array(1000.0 * np.exp(-radius / 10.0),
+                                  mask=radius < 27.0)
+        kwargs = {'x_center': 50.0, 'y_center': 50.0, 'ellipticity': 0.0}
+        inner = EllipseSample(data, 27.0, **kwargs)
+        assert inner.extract()[2].size == 0
+
+        sample = EllipseSample(data, 30.0, **kwargs)
+        sample.update()
+        assert sample.n_valid == sample.n_total
+        outer = EllipseSample(data, 33.0, **kwargs)
+        gradient = (np.mean(outer.extract()[2]) - sample.intensity) / 3.0
+        assert_allclose(sample.gradient, gradient)
+
+        isophote = Isophote(sample, 1, valid=True, stop_code=0)
+        assert isophote.gradient == sample.gradient
+        assert np.isfinite(isophote.gradient_err)
 
     def test_update_repeated(self):
         """

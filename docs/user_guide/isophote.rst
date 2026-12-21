@@ -1363,13 +1363,25 @@ radial gradient.
 
 Because of the gradient's critical role, the algorithm has a number of
 features to allow its estimation even under difficult conditions. The
-default gradient computation, the one used by the algorithm when it
-first starts to fit a new isophote, is based on two intensity samples.
-The first is extracted at the current ellipse and the second at a
-similar ellipse with a 10% larger semimajor axis.
+default gradient computation is based on two intensity samples,
+extracted at similar ellipses with 10% larger and 10% smaller
+semimajor axes. The gradient is the difference between their mean
+intensities divided by the difference between their semimajor axes.
+If the inner sample has no valid data points (e.g., inside a masked
+region), the current ellipse is used in its place.
+
+The STSDAS ``ellipse`` task uses the current ellipse and the one
+with the 10% larger semimajor axis. That forward difference is
+shallower than the derivative of a profile that flattens outward,
+e.g., by about 14% at a semimajor axis length of three scale lengths
+of an exponential profile. The central difference used here is closer
+to the derivative (1.5% steeper for the same profile), and its noise
+is about half as large, because the two ellipses are twice as far
+apart.
 
 If the gradient so estimated is not meaningful, the algorithm extracts
-the second sample again, this time using a 20% larger semimajor axis.
+the two samples again, this time using 20% larger and smaller
+semimajor axes.
 In this context, a meaningful gradient is negative and is either
 steeper than one third of a reference gradient or measured with a
 relative error smaller than 20%. The reference is the gradient of the

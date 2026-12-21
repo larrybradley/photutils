@@ -44,9 +44,14 @@ class TestGradient:
         sample._update(fixed_parameters=DEFAULT_FIX)
 
         assert_allclose(sample.intensity, 200.02, atol=0.01)
-        assert_allclose(sample.gradient, -4.222, atol=0.001)
-        assert_allclose(sample.gradient_err, 0.0003, atol=0.0001)
-        assert_allclose(sample.gradient_rel_err, 7.45e-05, atol=1.0e-5)
+        assert_allclose(sample.gradient, -4.871, atol=0.001)
+        assert_allclose(sample.gradient_err, 0.00023, atol=0.0001)
+        assert_allclose(sample.gradient_rel_err, 4.68e-05, atol=1.0e-5)
+
+        # The central difference is within 2% of the derivative of the
+        # de Vaucouleurs profile of the image.
+        assert_allclose(sample.gradient, -100.0 * 7.669 / 4.0 / 40.0,
+                        rtol=0.02)
         assert_allclose(sample.sector_area, 2.00, atol=0.01)
 
     def test_zero_flat_image(self):
@@ -163,7 +168,7 @@ class TestCorrections:
         new_eps = sample.geometry.ellipticity - correction
 
         # Got closer to test data (eps=0.2)
-        assert_allclose(new_eps, 0.21, atol=0.01)
+        assert_allclose(new_eps, 0.232, atol=0.01)
 
     def test_ellipticity(self, galaxy_image):
         # Initial guess is off in the eps parameter.

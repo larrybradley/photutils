@@ -10,6 +10,22 @@ New Features
 Bug Fixes
 ^^^^^^^^^
 
+- ``photutils.isophote``
+
+  - The local radial gradient of an isophote is now the central
+    difference of the mean intensities on ellipses with 10% larger
+    and 10% smaller semimajor axis lengths (20% if the first estimate
+    is not meaningful). The STSDAS ``ellipse`` task uses the forward
+    difference from the isophote to the larger ellipse, which is
+    shallower than the derivative of a profile that flattens outward.
+    The central difference is closer to the derivative and has about
+    half the noise. This changes the fitted isophotes slightly,
+    decreases the gradient errors by about a factor of two, and
+    makes the harmonic and geometry errors of small ellipses match
+    their scatter. The ``max_gradient_rel_err`` criterion of
+    ``Ellipse.fit_image`` uses the smaller gradient error, so the fits
+    of noisy images extend to larger semimajor axis lengths. [#XXXX]
+
 API Changes
 ^^^^^^^^^^^
 

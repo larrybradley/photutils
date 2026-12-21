@@ -96,6 +96,50 @@ def _nan_if_none(value):
     return np.nan if value is None else value
 
 
+def _gradient_end(sample):
+    """
+    Return the semimajor axis length, the values, the pixel weights,
+    and the pixel noise of the mean of a gradient sample.
+
+    The pixel weights and the noise are `None` if the values are not
+    samples of single positions.
+    """
+    _, _, values = sample.extract()
+    pixel_weights = sample._pixel_weights()
+    noise = (None if pixel_weights is None
+             else _mean_pixel_noise(values, pixel_weights))
+    return sample.geometry.sma, values, pixel_weights, noise
+
+
+def _mean_variance(values, pixel_weights, noise):
+    """
+    Return the variance of the mean of sample values.
+
+    The values are treated as independent if ``pixel_weights`` is
+    `None`. Otherwise, the variance is the sum of the squared pixel
+    contributions in ``noise``.
+    """
+    if pixel_weights is None:
+        return _sample_std(values)**2 / len(values)
+    return np.sum(noise**2)
+
+
+def _shared_pixel_covariance(pixel_weights1, noise1, pixel_weights2,
+                             noise2):
+    """
+    Return the covariance of the means of two samples from the image
+    pixels that they share.
+
+    Both pixel arrays are sorted.
+    """
+    pixels1 = pixel_weights1.pixels
+    pixels2 = pixel_weights2.pixels
+    index = np.searchsorted(pixels2, pixels1)
+    index[index == len(pixels2)] = 0
+    shared = pixels2[index] == pixels1
+    return np.sum(noise1[shared] * noise2[index[shared]])
+
+
 def _mean_pixel_noise(values, pixel_weights):
     """
     Return the noise of the mean of sample values as the contributions
@@ -463,12 +507,14 @@ class Isophote:
         self.gradient_err = self._compute_gradient_err(
             sample, pixel_weights, mean_noise)
 
-        # The values of the gradient sample are released, because
+        # The values of the gradient samples are released, because
         # keeping them would double the memory of an isophote list.
         # They are extracted again if another isophote is built from
         # this sample.
-        if sample._gradient_sample is not None:
-            sample._gradient_sample._values = None
+        for gradient_sample in (sample._gradient_sample,
+                                sample._inner_gradient_sample):
+            if gradient_sample is not None:
+                gradient_sample._values = None
 
         # The sample value is tested because a gradient error that
         # could not be measured is `None` there.
@@ -892,43 +938,35 @@ class Isophote:
         """
         Compute the error of the local radial gradient.
 
-        The gradient is the difference between the mean intensities
-        of the gradient sample and of the sample, divided by the
-        difference of their semimajor axis lengths. If the sample
-        values are not samples of single positions (``pixel_weights``
-        is `None`), the error is the one computed by the sample, which
-        treats the values as independent. Otherwise, it takes into
-        account the pixels shared by the values of each sample and by
-        the two samples. The error is NaN if it could not be measured.
+        The gradient is the difference between the mean intensities of
+        the outer and the inner gradient samples, divided by the
+        difference of their semimajor axis lengths. The inner one is
+        the sample itself if the inner gradient sample has no valid
+        points. If the sample values are not samples of single
+        positions (``pixel_weights`` is `None`), the error is the one
+        computed by the sample, which treats the values as independent.
+        Otherwise, it takes into account the pixels shared by the values
+        of each sample and by the two samples. The error is NaN if it
+        could not be measured.
         """
         gradient_err = _nan_if_none(sample.gradient_err)
         if pixel_weights is None or not np.isfinite(gradient_err):
             return gradient_err
 
-        gradient_sample = sample._gradient_sample
-        _, _, gradient_values = gradient_sample.extract()
-        gradient_weights = gradient_sample._pixel_weights()
-        variance = np.sum(mean_noise**2)
-        if gradient_weights is None:
-            variance += (_sample_std(gradient_values)**2
-                         / len(gradient_values))
+        outer = _gradient_end(sample._gradient_sample)
+        inner_sample = sample._inner_gradient_sample
+        if inner_sample is None:
+            inner = (sample.geometry.sma, sample.intensities,
+                     pixel_weights, mean_noise)
         else:
-            gradient_noise = _mean_pixel_noise(gradient_values,
-                                               gradient_weights)
+            inner = _gradient_end(inner_sample)
 
-            # The pixels shared by the two samples. Both pixel arrays
-            # are sorted.
-            pixels = pixel_weights.pixels
-            gradient_pixels = gradient_weights.pixels
-            index = np.searchsorted(gradient_pixels, pixels)
-            index[index == len(gradient_pixels)] = 0
-            shared = gradient_pixels[index] == pixels
-            variance += (np.sum(gradient_noise**2)
-                         - 2.0 * np.sum(mean_noise[shared]
-                                        * gradient_noise[index[shared]]))
+        variance = _mean_variance(*outer[1:]) + _mean_variance(*inner[1:])
+        if outer[3] is not None and inner[3] is not None:
+            variance -= 2.0 * _shared_pixel_covariance(*outer[2:],
+                                                       *inner[2:])
 
-        return (np.sqrt(variance)
-                / (gradient_sample.geometry.sma - sample.geometry.sma))
+        return np.sqrt(variance) / (outer[0] - inner[0])
 
     def _compute_deviations(self, sample, residual, n, fitted):
         """

@@ -78,7 +78,7 @@ class TestIsophote:
         assert_allclose(iso.intensity, 200.0, atol=1.0)
         assert_allclose(iso.intensity_err, 0.00123, atol=0.00005)
         assert_allclose(iso.pixel_stddev, 0.025, atol=0.005)
-        assert_allclose(abs(iso.gradient), 4.225, atol=0.025)
+        assert_allclose(abs(iso.gradient), 4.870, atol=0.025)
 
         # Integrals
         assert_allclose(iso.total_flux_ellipse, 1.835e6, atol=0.015e6)
@@ -410,13 +410,15 @@ class TestIsophoteErrors:
         assert_allclose(isophote.pixel_stddev,
                         rms * np.sqrt(sample.sector_area))
 
-        # The first gradient sample is taken at a 10% larger semimajor axis
-        # length.
+        # The first gradient samples are taken at 10% larger and smaller
+        # semimajor axis lengths.
         outer = EllipseSample(data, 44.0,
                               integration_mode='mean').extract()[2]
-        gradient_err = (np.sqrt(rms**2 / len(intensities)
+        inner = EllipseSample(data, 36.0,
+                              integration_mode='mean').extract()[2]
+        gradient_err = (np.sqrt(np.std(inner, ddof=1)**2 / len(inner)
                                 + np.std(outer, ddof=1)**2 / len(outer))
-                        / 40.0 / 0.1)
+                        / 8.0)
         assert_allclose(isophote.gradient_err, gradient_err)
         assert_allclose(isophote.gradient_err, sample.gradient_err)
         assert_allclose(isophote.gradient_rel_err, sample.gradient_rel_err)
@@ -485,13 +487,18 @@ class TestIsophoteErrors:
         intensity_err = np.sqrt(np.sum(noise**2))
         assert_allclose(isophote.intensity_err, intensity_err)
 
-        outer = EllipseSample(data, 1.1 * sma, x_center=30.3, y_center=29.6,
-                              ellipticity=0.2, orientation=0.5 * u.rad,
-                              integration_mode=mode)
-        outer.extract()
-        outer_noise = self._mean_pixel_noise(outer, shape)
-        gradient_err = (np.sqrt(np.sum((outer_noise - noise)**2))
-                        / (0.1 * sma))
+        gradient_noise = []
+        for factor in (1.1, 0.9):
+            gradient_sample = EllipseSample(
+                data, factor * sma, x_center=30.3, y_center=29.6,
+                ellipticity=0.2, orientation=0.5 * u.rad,
+                integration_mode=mode)
+            gradient_sample.extract()
+            gradient_noise.append(self._mean_pixel_noise(gradient_sample,
+                                                         shape))
+        gradient_err = (np.sqrt(np.sum((gradient_noise[0]
+                                        - gradient_noise[1])**2))
+                        / (0.2 * sma))
         assert_allclose(isophote.gradient_err, gradient_err)
         assert_allclose(isophote.gradient_rel_err,
                         gradient_err / abs(isophote.gradient))

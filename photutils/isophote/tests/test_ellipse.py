@@ -1224,8 +1224,8 @@ class TestSpiralGalaxy:
     Test a fit of a simulated spiral galaxy with clumps and noise.
 
     The spiral arms and clumps make the fit take the paths that a real
-    galaxy takes, e.g., corrections that oscillate until the maximum
-    number of iterations. The fit of the noise-dominated outer
+    galaxy takes, e.g., corrections that oscillate for many
+    iterations. The fit of the noise-dominated outer
     isophotes changes with rounding differences between platforms, so
     only the properties that are stable under such differences are
     tested.
@@ -1233,16 +1233,18 @@ class TestSpiralGalaxy:
 
     def test_stop_codes(self):
         """
-        Test that the fit converges for most isophotes, that some fits
-        oscillate until the maximum number of iterations, and that the
+        Test that the fit converges for most isophotes and that the
         outward growth stops at the image edge.
+
+        Some fits oscillate for many iterations. They can stop at the
+        maximum number of iterations, depending on rounding.
         """
         stop_code = self.isolist.stop_code
         assert 55 <= len(self.isolist) <= 70
         assert set(stop_code) <= {0, 1, 2, 5}
         assert np.count_nonzero(stop_code == 0) > 50
+        assert np.max(self.isolist.n_iter) > 30
         maxiters = stop_code == 2
-        assert np.any(maxiters)
         assert np.all(self.isolist.n_iter[maxiters] == 50)
         assert self.isolist[-1].stop_code == 1
 
